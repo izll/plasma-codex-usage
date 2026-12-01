@@ -450,7 +450,7 @@ PlasmoidItem {
 
     // While an update is shown, notice the upgrade: every 30 minutes and
     // whenever the popup opens (it used to run every minute).
-    onExpandedChanged: if (expanded && root.updateAvailable) versionReader.connectSource("codex --version 2>/dev/null")
+    onExpandedChanged: if (root.expanded && root.updateAvailable) versionReader.connectSource("codex --version 2>/dev/null")
 
     Timer {
         id: versionRecheckTimer
@@ -1270,7 +1270,11 @@ PlasmoidItem {
 
                     ColumnLayout {
                         id: classicScrollContent
-                        width: classicFlickable.width - (classicScrollBar.visible ? classicScrollBar.width : 0)
+                        // Not tied to the bar's visibility (see FullView.qml), so the
+                        // strip is always kept free: the classic popup's height is
+                        // capped, so its bar shows often, and its rows have no
+                        // margin to the right-aligned values it would cover.
+                        width: classicFlickable.width - classicScrollBar.width
                         spacing: 0
 
                         // Error message
