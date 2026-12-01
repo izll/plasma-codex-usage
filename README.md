@@ -11,6 +11,7 @@ A KDE Plasma 6 widget that displays your OpenAI Codex CLI usage statistics in th
 - **100% Local**: Reads rate-limit snapshots from Codex CLI session logs (`~/.codex/sessions/`) — no network calls, no API keys
   ![Panel](screenshots/panel.png)
 - **Weekly & Secondary Limits**: Usage percentages with reset countdowns, straight from the Codex CLI's own `rate_limits` data
+- **Show Remaining**: Optionally show how much of each limit is left instead of how much is used
 - **Time-Proportional Coloring**: Colors based on elapsed time vs usage ratio (configurable, can switch to fixed thresholds)
 - **Card Popup**: Modern card-based popup with configurable card order and visibility
   - Account info (email + plan from `auth.json`), usage ring, token stats (input/output/cached/reasoning), 7-day trend chart, quick links
