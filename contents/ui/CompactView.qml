@@ -128,7 +128,7 @@ Item {
 
         PlasmaComponents.Label {
             visible: root.showUsageStats && compact.effectivePanelStyle === "text" && (Plasmoid.configuration.showWeekly !== false) && root.metricsVisible
-            text: Math.round(root.weeklyUsagePercent) + "%"
+            text: Math.round(root.shown(root.weeklyUsagePercent)) + "%"
             font.pixelSize: compact.textFontSize
             font.bold: true
             color: root.useTimeAware ? root.getUsageColor(root.weeklyUsagePercent, root.weeklyTimePct) : Kirigami.Theme.textColor
@@ -155,7 +155,7 @@ Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.margins: 1
-                    height: Math.max((parent.height - 2) * Math.min(root.weeklyUsagePercent / 100, 1), 1)
+                    height: Math.max((parent.height - 2) * Math.min(root.shown(root.weeklyUsagePercent) / 100, 1), 1)
                     radius: 2
                     color: root.getUsageColor(root.weeklyUsagePercent, root.useTimeAware ? root.weeklyTimePct : undefined)
                 }
@@ -165,7 +165,7 @@ Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.margins: 1
-                    y: parent.height - 1 - (parent.height - 2) * Math.min(Math.max(root.weeklyTimePct, 0), 100) / 100
+                    y: parent.height - 1 - (parent.height - 2) * Math.min(Math.max(root.shownTime(root.weeklyTimePct), 0), 100) / 100
                     height: 2
                     color: Kirigami.Theme.textColor
                     opacity: 0.6
@@ -174,7 +174,7 @@ Item {
 
             PlasmaComponents.Label {
                 anchors.centerIn: parent
-                text: Math.round(root.weeklyUsagePercent)
+                text: Math.round(root.shown(root.weeklyUsagePercent))
                 font.pixelSize: compact.barFontSize
                 font.bold: true
                 color: Kirigami.Theme.textColor
@@ -190,9 +190,9 @@ Item {
             Layout.preferredWidth: compact.ringSize
             Layout.preferredHeight: compact.ringSize
             opacity: root.hasNetworkError ? 0.5 : 1.0
-            percent: root.weeklyUsagePercent
+            percent: root.shown(root.weeklyUsagePercent)
             ringColor: root.getUsageColor(root.weeklyUsagePercent, root.useTimeAware ? root.weeklyTimePct : undefined)
-            markerRel: root.useTimeAware && root.weeklyTimePct >= 0 ? root.weeklyTimePct / 100 : -1
+            markerRel: root.useTimeAware && root.weeklyTimePct >= 0 ? root.shownTime(root.weeklyTimePct) / 100 : -1
             lineWidth: compact.ringLineWidth
             fontScale: compact.ringFontScale
             cornerLabel: Plasmoid.configuration.showWindowLabels === true ? root.windowLabel(root.weeklyWindowMinutes) : ""

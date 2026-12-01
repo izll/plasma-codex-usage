@@ -169,9 +169,9 @@ Item {
                         Layout.alignment: Qt.AlignHCenter
                         Layout.preferredWidth: Math.round((root.hasSecondary ? 56 : 72) * root.metricsScale)
                         Layout.preferredHeight: Math.round((root.hasSecondary ? 56 : 72) * root.metricsScale)
-                        percent: root.weeklyUsagePercent
+                        percent: root.shown(root.weeklyUsagePercent)
                         ringColor: root.getUsageColor(root.weeklyUsagePercent, root.useTimeAware ? root.weeklyTimePct : undefined)
-                        markerRel: root.useTimeAware && root.weeklyTimePct >= 0 ? root.weeklyTimePct / 100 : -1
+                        markerRel: root.useTimeAware && root.weeklyTimePct >= 0 ? root.shownTime(root.weeklyTimePct) / 100 : -1
                         lineWidth: Math.round((root.hasSecondary ? 5 : 6) * (1 + (root.metricsScale - 1) * 0.5)); showPercentSign: true; fontScale: 0.22
                     }
                     PlasmaComponents.Label {
@@ -208,9 +208,9 @@ Item {
                     UsageRing {
                         Layout.alignment: Qt.AlignHCenter
                         Layout.preferredWidth: Math.round(56 * root.metricsScale); Layout.preferredHeight: Math.round(56 * root.metricsScale)
-                        percent: root.secondaryUsagePercent
+                        percent: root.shown(root.secondaryUsagePercent)
                         ringColor: root.getUsageColor(root.secondaryUsagePercent, root.useTimeAware ? root.secondaryTimePct : undefined)
-                        markerRel: root.useTimeAware && root.secondaryTimePct >= 0 ? root.secondaryTimePct / 100 : -1
+                        markerRel: root.useTimeAware && root.secondaryTimePct >= 0 ? root.shownTime(root.secondaryTimePct) / 100 : -1
                         lineWidth: Math.round(5 * (1 + (root.metricsScale - 1) * 0.5)); showPercentSign: true; fontScale: 0.22
                     }
                     PlasmaComponents.Label {
@@ -257,7 +257,7 @@ Item {
                         delegate: ModelRow {
                             required property var modelData
                             label: modelData.name.replace(/^GPT-[0-9.]+-/, "")
-                            percent: modelData.secondaryPct >= 0 ? modelData.secondaryPct : Math.max(modelData.primaryPct, 0)
+                            percent: root.shown(modelData.secondaryPct >= 0 ? modelData.secondaryPct : Math.max(modelData.primaryPct, 0))
                             barColor: "#10a37f"
                         }
                     }
