@@ -330,7 +330,7 @@ PlasmoidItem {
                     : PlasmaCore.Types.HiddenStatus
             }
 
-            if (root.codexRunning && !wasRunning) {
+            if (root.codexRunning && !wasRunning && Date.now() - root.lastFetchTime >= 55000) {
                 fetchUsage()
             }
         }
@@ -522,6 +522,10 @@ PlasmoidItem {
             var stdout = (data["stdout"] || "").trim()
             disconnectSource(sourceName)
             root.isLoading = false
+            if (root.refreshPending) {
+                root.refreshPending = false
+                Qt.callLater(root.fetchUsage, sourceName)
+            }
 
             if (stdout === "NODATA" || stdout.length < 5) {
                 root.errorMsg = i18n.tr("No session logs found")
@@ -633,23 +637,25 @@ PlasmoidItem {
         }
     }
 
-    function fetchUsage() {
-        var now = Date.now()
-        if (root.lastFetchTime > 0 && (now - root.lastFetchTime) < 55000) {
-            console.log("Codex Usage: Skipping fetch, too soon since last request")
-            root.isLoading = false
+    property bool refreshPending: false
+
+    function fetchUsage(previousSource) {
+        if (root.isLoading) {
+            root.refreshPending = true
             return
         }
-        root.lastFetchTime = now
+        root.lastFetchTime = Date.now()
         root.isLoading = true
         root.errorMsg = ""
 
         var script = Qt.resolvedUrl("../scripts/fetch_usage.sh").toString().replace("file://", "")
-        usageFetcher.connectSource("sh '" + script + "'")
+        var command = "sh '" + script + "'"
+        // Plasma can replay the previous result if a follow-up immediately reconnects
+        // to the same executable source. Alternate two fixed source names for retries.
+        usageFetcher.connectSource(previousSource === command ? command + " --refresh" : command)
     }
 
     function refresh() {
-        root.lastFetchTime = 0
         fetchUsage()
     }
 
