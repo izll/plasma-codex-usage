@@ -15,10 +15,11 @@ PlasmoidItem {
         currentLanguage: Plasmoid.configuration.language || "system"
     }
 
-    // ── Primary usage (weekly / primary) ──
-    property real weeklyUsagePercent: 0
-    property var weeklyResetTime: null
-    property int weeklyWindowMinutes: 10080
+    // ── Primary usage ──
+    property bool hasPrimary: false
+    property real primaryUsagePercent: 0
+    property var primaryResetTime: null
+    property int primaryWindowMinutes: 0
 
     // ── Secondary usage (optional) ──
     property real secondaryUsagePercent: 0
@@ -34,12 +35,11 @@ PlasmoidItem {
     property string accountEmail: ""
 
     // ── State ──
-    property string lastUpdate: ""
     property string errorMsg: ""
     property bool isLoading: false
 
     // ── Snapshot timestamp from the log entry ──
-    property var snapshotAt: null
+    property double snapshotTime: 0
 
     // ── Token stats from log entry ──
     property real totalInputTokens: 0
@@ -70,15 +70,51 @@ PlasmoidItem {
     property var parsedQuickLinks: []
 
     // ── Stale detection ──
-    property double lastSuccessTime: 0
     property double lastFetchTime: 0
-    property bool isStale: false
     readonly property int staleThresholdMs: Math.max(Plasmoid.configuration.refreshInterval || 5, 1) * 60000 * 3
+
+    readonly property bool isStale: root.accountLimits.length > 0
+        && (!root.snapshotTime || root.nowTick - root.snapshotTime > root.staleThresholdMs
+            || root.accountLimits.some(function(limit) {
+                return limit.reset && limit.reset.getTime() <= root.nowTick
+            }))
+
+    function snapshotStatus(now) {
+        if (!root.snapshotTime) {
+            return root.isStale ? i18n.tr("Data may be stale") : i18n.tr("Loading...")
+        }
+        var ago = Math.max(0, Math.floor((now - root.snapshotTime) / 1000))
+        var duration
+        if (ago < 60) duration = ago + "s"
+        else if (ago < 3600) duration = Math.floor(ago / 60) + "m"
+        else if (ago < 86400) duration = Math.floor(ago / 3600) + "h " + Math.floor((ago % 3600) / 60) + "m"
+        else duration = windowLabel(Math.floor(ago / 86400) * 1440)
+        return i18n.tr("Updated {duration} ago").replace("{duration}", duration)
+    }
 
     // ── Time-aware coloring ──
     property double nowTick: Date.now()
-    readonly property real weeklyTimePct: elapsedPct(root.weeklyResetTime, root.weeklyWindowMinutes * 60000)
+    readonly property real primaryTimePct: elapsedPct(root.primaryResetTime, root.primaryWindowMinutes * 60000)
     readonly property real secondaryTimePct: elapsedPct(root.secondaryResetTime, root.secondaryWindowMinutes * 60000)
+
+    readonly property var accountLimits: {
+        var limits = []
+        if (root.hasPrimary) {
+            limits.push({ minutes: root.primaryWindowMinutes, percent: root.primaryUsagePercent,
+                          reset: root.primaryResetTime, elapsed: root.primaryTimePct, fallback: "Primary" })
+        }
+        if (root.hasSecondary) {
+            limits.push({ minutes: root.secondaryWindowMinutes, percent: root.secondaryUsagePercent,
+                          reset: root.secondaryResetTime, elapsed: root.secondaryTimePct, fallback: "Secondary" })
+        }
+        return limits
+    }
+    readonly property var weeklyLimit: root.accountLimits.find(function(limit) {
+        return limit.minutes === 10080
+    })
+    readonly property var panelLimits: root.accountLimits.filter(function(limit) {
+        return limit.minutes !== 10080 || Plasmoid.configuration.showWeekly !== false
+    })
 
     // ── Notification state ──
     property var alertedThresholds: ({})
@@ -101,8 +137,14 @@ PlasmoidItem {
     // "7d" / "5h" style label for a rate-limit window, for the panel ring's corner
     function windowLabel(minutes) {
         if (!minutes) return ""
+        if (minutes % 60 !== 0) return minutes + "m"
         if (minutes % 1440 === 0) return (minutes / 1440) + "d"
-        return Math.round(minutes / 60) + "h"
+        return (minutes / 60) + "h"
+    }
+
+    function limitLabel(minutes, fallback) {
+        if (minutes === 10080) return i18n.tr("Weekly")
+        return windowLabel(minutes) || i18n.tr(fallback)
     }
 
     // ── Background ──
@@ -164,9 +206,10 @@ PlasmoidItem {
             console.log("Codex Usage: Cache too old, ignoring")
             return
         }
-        root.weeklyUsagePercent = cache.weekly || 0
-        root.weeklyWindowMinutes = cache.weeklyWindowMinutes || 10080
-        root.weeklyResetTime = cache.weeklyResetTs ? new Date(cache.weeklyResetTs) : null
+        root.hasPrimary = cache.hasPrimary !== false
+        root.primaryUsagePercent = cache.weekly || 0
+        root.primaryWindowMinutes = cache.weeklyWindowMinutes || 0
+        root.primaryResetTime = cache.weeklyResetTs ? new Date(cache.weeklyResetTs) : null
         root.hasSecondary = cache.hasSecondary || false
         root.secondaryUsagePercent = cache.secondary || 0
         root.secondaryWindowMinutes = cache.secondaryWindowMinutes || 0
@@ -178,7 +221,8 @@ PlasmoidItem {
         root.totalReasoningTokens = cache.totalReasoning || 0
         root.lastInputTokens = cache.lastInput || 0
         root.lastOutputTokens = cache.lastOutput || 0
-        var cachedSamples = cache.samples || []
+        root.snapshotTime = cache.snapshotTime || 0
+        var cachedSamples = cache.weeklySamples || []
         var mergedS = cachedSamples.concat(root.usageSamples)
         mergedS.sort(function(a, b) { return a.t - b.t })
         var dedupS = []
@@ -186,10 +230,6 @@ PlasmoidItem {
             if (dedupS.length === 0 || mergedS[si].t > dedupS[dedupS.length - 1].t) dedupS.push(mergedS[si])
         }
         root.usageSamples = dedupS
-        root.lastSuccessTime = timestamp
-        root.lastUpdate = Qt.formatTime(new Date(timestamp), "hh:mm:ss") + " *"
-        root.isStale = age > root.staleThresholdMs
-        console.log("Codex Usage: Loaded cache, age:", Math.round(age / 60000), "min, stale:", root.isStale)
         root.cacheLoaded = true
     }
 
@@ -233,7 +273,9 @@ PlasmoidItem {
             var stdout = (data["stdout"] || "").trim()
             disconnectSource(sourceName)
             root.cacheLoaded = true
-            if (stdout.length > 10) {
+            if (root.accountLimits.length > 0) {
+                saveCache()
+            } else if (stdout.length > 10) {
                 try {
                     var cache = JSON.parse(stdout)
                     applyCache(cache, cache.timestamp)
@@ -246,9 +288,10 @@ PlasmoidItem {
 
     function saveCache() {
         var cache = {
-            weekly: root.weeklyUsagePercent,
-            weeklyWindowMinutes: root.weeklyWindowMinutes,
-            weeklyResetTs: root.weeklyResetTime ? root.weeklyResetTime.getTime() : null,
+            weekly: root.primaryUsagePercent,
+            weeklyWindowMinutes: root.primaryWindowMinutes,
+            hasPrimary: root.hasPrimary,
+            weeklyResetTs: root.primaryResetTime ? root.primaryResetTime.getTime() : null,
             hasSecondary: root.hasSecondary,
             secondary: root.secondaryUsagePercent,
             secondaryWindowMinutes: root.secondaryWindowMinutes,
@@ -260,7 +303,8 @@ PlasmoidItem {
             totalReasoning: root.totalReasoningTokens,
             lastInput: root.lastInputTokens,
             lastOutput: root.lastOutputTokens,
-            samples: root.usageSamples
+            snapshotTime: root.snapshotTime,
+            weeklySamples: root.usageSamples
         }
         if (root.cacheStore) {
             // The age decides whether the cached values are shown after a restart.
@@ -278,21 +322,6 @@ PlasmoidItem {
             root.lastSavedCache = json
         }
         Plasmoid.configuration.usageCacheTime = String(Date.now())
-    }
-
-    // ────────────────────────────────────────────────
-    // Stale checker
-    // ────────────────────────────────────────────────
-    Timer {
-        id: staleTimer
-        interval: 60000
-        running: true
-        repeat: true
-        onTriggered: {
-            if (root.lastSuccessTime > 0) {
-                root.isStale = (Date.now() - root.lastSuccessTime) > root.staleThresholdMs
-            }
-        }
     }
 
     // ────────────────────────────────────────────────
@@ -507,7 +536,10 @@ PlasmoidItem {
     }
 
     function checkAlerts() {
-        checkFieldAlert("weekly", i18n.tr("Weekly"), root.weeklyUsagePercent, root.weeklyTimePct, [50, 80, 95])
+        var weekly = root.weeklyLimit
+        if (weekly && !root.isStale) {
+            checkFieldAlert("weekly", i18n.tr("Weekly"), weekly.percent, weekly.elapsed, [50, 80, 95])
+        }
     }
 
     // ────────────────────────────────────────────────
@@ -556,31 +588,17 @@ PlasmoidItem {
                 var rateLimits = payload.rate_limits || {}
                 var info = payload.info || {}
 
-                // Primary usage
-                var primary = rateLimits.primary
-                if (primary) {
-                    root.weeklyUsagePercent = primary.used_percent || 0
-                    root.weeklyWindowMinutes = primary.window_minutes || 10080
-                    if (primary.resets_at) {
-                        root.weeklyResetTime = new Date(primary.resets_at * 1000)
-                    }
-                }
+                var primary = rateLimits.primary || {}
+                root.hasPrimary = typeof primary.used_percent === "number"
+                root.primaryUsagePercent = primary.used_percent || 0
+                root.primaryWindowMinutes = primary.window_minutes || 0
+                root.primaryResetTime = primary.resets_at ? new Date(primary.resets_at * 1000) : null
 
-                // Secondary usage (optional)
-                var secondary = rateLimits.secondary
-                if (secondary && typeof secondary === "object") {
-                    root.hasSecondary = true
-                    root.secondaryUsagePercent = secondary.used_percent || 0
-                    root.secondaryWindowMinutes = secondary.window_minutes || 0
-                    if (secondary.resets_at) {
-                        root.secondaryResetTime = new Date(secondary.resets_at * 1000)
-                    }
-                } else {
-                    root.hasSecondary = false
-                    root.secondaryUsagePercent = 0
-                    root.secondaryWindowMinutes = 0
-                    root.secondaryResetTime = null
-                }
+                var secondary = rateLimits.secondary || {}
+                root.hasSecondary = typeof secondary.used_percent === "number"
+                root.secondaryUsagePercent = secondary.used_percent || 0
+                root.secondaryWindowMinutes = secondary.window_minutes || 0
+                root.secondaryResetTime = secondary.resets_at ? new Date(secondary.resets_at * 1000) : null
 
                 // Plan type
                 var planType = rateLimits.plan_type || ""
@@ -603,29 +621,26 @@ PlasmoidItem {
                 root.lastOutputTokens = last.output_tokens || 0
                 root.lastReasoningTokens = last.reasoning_output_tokens || 0
 
-                // Snapshot time
-                if (entry.timestamp) {
-                    root.snapshotAt = new Date(entry.timestamp)
-                }
-
-                root.lastUpdate = Qt.formatTime(new Date(), "hh:mm:ss")
-                root.lastSuccessTime = Date.now()
-                root.isStale = false
+                // QML's ISO date parser expects at most three fractional digits.
+                var timestamp = String(entry.timestamp || "").replace(/(\.\d{3})\d+/, "$1")
+                root.snapshotTime = Date.parse(timestamp) || 0
                 root.errorMsg = ""
 
-                // Trend history
+                // Record each weekly reading at the time Codex reported it.
                 var samples = root.usageSamples.slice()
                 var nowTs = Date.now()
-                if (samples.length === 0 || nowTs - samples[samples.length - 1].t >= 900000) {
-                    samples.push({ t: nowTs, weekly: root.weeklyUsagePercent })
+                var weekly = root.weeklyLimit
+                if (weekly && root.snapshotTime > nowTs - 604800000
+                    && (samples.length === 0 || root.snapshotTime - samples[samples.length - 1].t >= 900000)) {
+                    samples.push({ t: root.snapshotTime, weekly: weekly.percent })
                 }
                 root.usageSamples = samples.filter(function(s) { return nowTs - s.t < 604800000 })
 
-                root.nowTick = Date.now()
+                root.nowTick = nowTs
                 checkAlerts()
                 if (root.cacheLoaded) saveCache()
 
-                console.log("Codex Usage: Data loaded - weekly:", root.weeklyUsagePercent, "plan:", root.planName)
+                console.log("Codex Usage: Data loaded - plan:", root.planName)
             } catch (e) {
                 console.log("Codex Usage: JSON parse error:", e)
                 root.errorMsg = i18n.tr("Parse error")
@@ -927,21 +942,22 @@ PlasmoidItem {
             ColumnLayout {
                 spacing: Kirigami.Units.smallSpacing
 
-                // Primary (weekly) usage
+                // Primary usage
                 ColumnLayout {
+                    visible: root.hasPrimary
                     Layout.fillWidth: true
                     spacing: Kirigami.Units.smallSpacing
 
                     RowLayout {
                         Layout.fillWidth: true
                         PlasmaComponents.Label {
-                            text: i18n.tr("Weekly")
+                            text: root.limitLabel(root.primaryWindowMinutes, "Primary")
                             font.bold: true
                         }
                         Item { Layout.fillWidth: true }
                         PlasmaComponents.Label {
-                            text: Math.round(root.shown(root.weeklyUsagePercent)) + "%"
-                            color: root.getUsageColor(root.weeklyUsagePercent, root.useTimeAware ? root.weeklyTimePct : undefined)
+                            text: Math.round(root.shown(root.primaryUsagePercent)) + "%"
+                            color: root.getUsageColor(root.primaryUsagePercent, root.useTimeAware ? root.primaryTimePct : undefined)
                             font.bold: true
                         }
                     }
@@ -954,14 +970,14 @@ PlasmoidItem {
                         border.color: Kirigami.Theme.disabledTextColor
                         border.width: 1
                         Rectangle {
-                            width: parent.width * Math.min(root.shown(root.weeklyUsagePercent) / 100, 1)
+                            width: parent.width * Math.min(root.shown(root.primaryUsagePercent) / 100, 1)
                             height: parent.height
                             radius: 5
-                            color: root.getUsageColor(root.weeklyUsagePercent, root.useTimeAware ? root.weeklyTimePct : undefined)
+                            color: root.getUsageColor(root.primaryUsagePercent, root.useTimeAware ? root.primaryTimePct : undefined)
                         }
                         Rectangle {
-                            visible: root.useTimeAware && root.weeklyTimePct >= 0
-                            x: parent.width * Math.min(root.shownTime(root.weeklyTimePct) / 100, 1) - width / 2
+                            visible: root.useTimeAware && root.primaryTimePct >= 0
+                            x: parent.width * Math.min(root.shownTime(root.primaryTimePct) / 100, 1) - width / 2
                             y: -Math.round(2 * root.metricsScale)
                             width: Math.max(2, Math.round(2 * root.metricsScale))
                             height: parent.height + Math.round(4 * root.metricsScale)
@@ -971,8 +987,8 @@ PlasmoidItem {
                     }
 
                     PlasmaComponents.Label {
-                        visible: root.weeklyResetTime !== null
-                        text: i18n.tr("Resets:") + " " + (root.weeklyResetTime ? Qt.formatDateTime(root.weeklyResetTime, "MMM d, hh:mm") : "") + (root.weeklyResetTime ? " (" + formatTimeRemaining(root.weeklyResetTime) + ")" : "")
+                        visible: root.primaryResetTime !== null
+                        text: i18n.tr("Resets:") + " " + (root.primaryResetTime ? Qt.formatDateTime(root.primaryResetTime, "MMM d, hh:mm") : "") + (root.primaryResetTime ? " (" + formatTimeRemaining(root.primaryResetTime) + ")" : "")
                         font.pixelSize: Kirigami.Theme.smallFont.pixelSize
                         color: Kirigami.Theme.disabledTextColor
                     }
@@ -987,7 +1003,7 @@ PlasmoidItem {
                     RowLayout {
                         Layout.fillWidth: true
                         PlasmaComponents.Label {
-                            text: i18n.tr("Secondary")
+                            text: root.limitLabel(root.secondaryWindowMinutes, "Secondary")
                             font.bold: true
                         }
                         Item { Layout.fillWidth: true }
@@ -1407,7 +1423,7 @@ PlasmoidItem {
                 RowLayout {
                     Layout.fillWidth: true
                     PlasmaComponents.Label {
-                        text: root.lastUpdate !== "" ? i18n.tr("Updated:") + " " + root.lastUpdate : i18n.tr("Loading...")
+                        text: root.snapshotStatus(root.nowTick)
                         font.pixelSize: Kirigami.Theme.smallFont.pixelSize
                         color: Kirigami.Theme.disabledTextColor
                     }
@@ -1472,16 +1488,13 @@ PlasmoidItem {
     Plasmoid.icon: "codex-usage-widget"
     toolTipMainText: i18n.tr("Codex Usage")
     toolTipSubText: {
-        var parts = []
-        if (Plasmoid.configuration.showWeekly !== false) {
-            var weeklyStr = i18n.tr("Weekly") + ": " + Math.round(root.shown(root.weeklyUsagePercent)) + "%" + root.percentSuffix
-            var weeklyRemaining = formatTimeRemaining(root.weeklyResetTime)
-            if (weeklyRemaining) weeklyStr += " (" + weeklyRemaining + ")"
-            parts.push(weeklyStr)
-        }
-        if (root.hasSecondary) {
-            parts.push(i18n.tr("Secondary") + ": " + Math.round(root.shown(root.secondaryUsagePercent)) + "%" + root.percentSuffix)
-        }
+        var parts = root.panelLimits.map(function(limit) {
+            var text = root.limitLabel(limit.minutes, limit.fallback) + ": "
+                + Math.round(root.shown(limit.percent)) + "%" + root.percentSuffix
+            var remaining = root.formatTimeRemaining(limit.reset)
+            return remaining ? text + " (" + remaining + ")" : text
+        })
+        if (root.isStale) parts.push(i18n.tr("Data may be stale"))
         return parts.join(" | ")
     }
 
@@ -1494,7 +1507,7 @@ PlasmoidItem {
         var iconSource = Qt.resolvedUrl("../icons/codex-usage-widget.svg").toString().replace("file://", "")
         iconInstaller.connectSource("bash -c 'ICON_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps && mkdir -p $ICON_DIR && cp \"" + iconSource + "\" $ICON_DIR/codex-usage-widget.svg && chmod 644 $ICON_DIR/codex-usage-widget.svg 2>/dev/null'")
         loadCache()
-        authReader.connectSource("cat ${CODEX_CONFIG_DIR:-$HOME/.codex}/auth.json 2>/dev/null")
+        authReader.connectSource("cat \"${CODEX_CONFIG_DIR:-${CODEX_HOME:-$HOME/.codex}}/auth.json\" 2>/dev/null")
         versionReader.connectSource("codex --version 2>/dev/null")
         if (Plasmoid.configuration.enableUpdateCheck !== false) checkForUpdate()
         fetchUsage()

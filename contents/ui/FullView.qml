@@ -25,16 +25,7 @@ Item {
         onTriggered: full.footerNow = Date.now()
     }
 
-    readonly property string statusText: {
-        if (root.lastSuccessTime <= 0) return i18n.tr("Loading...")
-        var ago = Math.max(0, Math.floor((full.footerNow - root.lastSuccessTime) / 1000))
-        var duration
-        if (ago < 60) duration = ago + "s"
-        else if (ago < 3600) duration = Math.floor(ago / 60) + "m"
-        else duration = Math.floor(ago / 3600) + "h " + Math.floor((ago % 3600) / 60) + "m"
-        var text = i18n.tr("Updated {duration} ago").replace("{duration}", duration)
-        return text
-    }
+    readonly property string statusText: root.snapshotStatus(full.footerNow)
 
     Layout.minimumWidth: Kirigami.Units.gridUnit * 19
     Layout.preferredWidth: Kirigami.Units.gridUnit * 21
@@ -153,14 +144,15 @@ Item {
             spacing: Kirigami.Units.mediumSpacing
 
             Rectangle {
+                visible: root.hasPrimary
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: Kirigami.Units.cornerRadius
                 color: full.cardColor
-                implicitHeight: weeklyCol.implicitHeight + Kirigami.Units.mediumSpacing * 2
+                implicitHeight: primaryCol.implicitHeight + Kirigami.Units.mediumSpacing * 2
 
                 ColumnLayout {
-                    id: weeklyCol
+                    id: primaryCol
                     anchors.fill: parent
                     anchors.margins: Kirigami.Units.mediumSpacing
                     spacing: Kirigami.Units.smallSpacing
@@ -169,22 +161,22 @@ Item {
                         Layout.alignment: Qt.AlignHCenter
                         Layout.preferredWidth: Math.round((root.hasSecondary ? 56 : 72) * root.metricsScale)
                         Layout.preferredHeight: Math.round((root.hasSecondary ? 56 : 72) * root.metricsScale)
-                        percent: root.shown(root.weeklyUsagePercent)
-                        ringColor: root.getUsageColor(root.weeklyUsagePercent, root.useTimeAware ? root.weeklyTimePct : undefined)
-                        markerRel: root.useTimeAware && root.weeklyTimePct >= 0 ? root.shownTime(root.weeklyTimePct) / 100 : -1
+                        percent: root.shown(root.primaryUsagePercent)
+                        ringColor: root.getUsageColor(root.primaryUsagePercent, root.useTimeAware ? root.primaryTimePct : undefined)
+                        markerRel: root.useTimeAware && root.primaryTimePct >= 0 ? root.shownTime(root.primaryTimePct) / 100 : -1
                         lineWidth: Math.round((root.hasSecondary ? 5 : 6) * (1 + (root.metricsScale - 1) * 0.5)); showPercentSign: true; fontScale: 0.22
                     }
                     PlasmaComponents.Label {
                         Layout.alignment: Qt.AlignHCenter
-                        text: i18n.tr("Weekly")
+                        text: root.limitLabel(root.primaryWindowMinutes, "Primary")
                         font.bold: true; font.pixelSize: Kirigami.Theme.smallFont.pixelSize
                     }
                     PlasmaComponents.Label {
                         Layout.alignment: Qt.AlignHCenter
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
-                        visible: root.weeklyResetTime !== null && root.formatTimeRemaining(root.weeklyResetTime) !== ""
-                        text: i18n.tr("resets in") + " " + root.formatTimeRemaining(root.weeklyResetTime)
+                        visible: root.primaryResetTime !== null && root.formatTimeRemaining(root.primaryResetTime) !== ""
+                        text: i18n.tr("resets in") + " " + root.formatTimeRemaining(root.primaryResetTime)
                         font.pixelSize: Kirigami.Theme.smallFont.pixelSize
                         opacity: 0.65; elide: Text.ElideRight
                     }
@@ -215,7 +207,7 @@ Item {
                     }
                     PlasmaComponents.Label {
                         Layout.alignment: Qt.AlignHCenter
-                        text: i18n.tr("Secondary")
+                        text: root.limitLabel(root.secondaryWindowMinutes, "Secondary")
                         font.bold: true; font.pixelSize: Kirigami.Theme.smallFont.pixelSize
                     }
                     PlasmaComponents.Label {

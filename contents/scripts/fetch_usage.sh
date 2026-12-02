@@ -1,10 +1,10 @@
 #!/bin/sh
 # Read the latest Codex CLI rate-limit snapshot from local session logs.
-# No network calls — everything comes from ~/.codex/sessions/.
+# No network calls — everything comes from the Codex sessions directory.
 #
 # Output: JSON with usage data, or "NODATA" if no logs found.
 
-CODEX_DIR="${CODEX_CONFIG_DIR:-$HOME/.codex}"
+CODEX_DIR="${CODEX_CONFIG_DIR:-${CODEX_HOME:-$HOME/.codex}}"
 SESSIONS="$CODEX_DIR/sessions"
 
 if [ ! -d "$SESSIONS" ]; then
@@ -24,13 +24,17 @@ fi
 # limit; others, e.g. "codex_bengalfox", are separate model quotas like
 # GPT-Codex-Spark). Emit the newest line PER limit_id, account limit first.
 # Legacy lines without limit_id count as the account limit.
-OUT=$(for f in $FILES; do
+OUT=$(printf '%s\n' "$FILES" | while IFS= read -r f; do
     tail -c 262144 "$f" 2>/dev/null | grep '"rate_limits"' | tac
 done | awk '
 {
+    if (!match($0, /"rate_limits"[[:space:]]*:[[:space:]]*\{/)) next
+    limits = substr($0, RSTART + RLENGTH)
+    if (limits !~ /"used_percent"[[:space:]]*:[[:space:]]*[0-9]/) next
+
     id = "codex"
-    if (match($0, /"limit_id"[[:space:]]*:[[:space:]]*"[^"]*"/)) {
-        id = substr($0, RSTART, RLENGTH)
+    if (match(limits, /"limit_id"[[:space:]]*:[[:space:]]*"[^"]*"/)) {
+        id = substr(limits, RSTART, RLENGTH)
         sub(/^"limit_id"[[:space:]]*:[[:space:]]*"/, "", id)
         sub(/"$/, "", id)
     }
@@ -53,7 +57,9 @@ done | awk '
     }
 }
 END {
-    if ("codex" in seen) print seen["codex"]
+    # The first line must be the account quota, even when only model logs are recent.
+    if (!("codex" in seen)) exit
+    print seen["codex"]
     for (i = 0; i < n; i++) if (order[i] != "codex") print seen[order[i]]
 }')
 
