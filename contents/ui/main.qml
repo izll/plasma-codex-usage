@@ -36,7 +36,6 @@ PlasmoidItem {
     // ── State ──
     property string lastUpdate: ""
     property string errorMsg: ""
-    property bool isLoading: false
 
     // ── Snapshot timestamp from the log entry ──
     property var snapshotAt: null
@@ -71,9 +70,9 @@ PlasmoidItem {
 
     // ── Stale detection ──
     property double lastSuccessTime: 0
-    property double lastFetchTime: 0
     property bool isStale: false
-    readonly property int staleThresholdMs: Math.max(Plasmoid.configuration.refreshInterval || 5, 1) * 60000 * 3
+    readonly property int usagePollInterval: Math.max(Plasmoid.configuration.refreshInterval || 5, 1) * 60000
+    readonly property int staleThresholdMs: root.usagePollInterval * 3
 
     // ── Time-aware coloring ──
     property double nowTick: Date.now()
@@ -331,7 +330,7 @@ PlasmoidItem {
             }
 
             if (root.codexRunning && !wasRunning) {
-                fetchUsage()
+                root.refresh()
             }
         }
     }
@@ -513,15 +512,22 @@ PlasmoidItem {
     // ────────────────────────────────────────────────
     // Data fetcher (shell script)
     // ────────────────────────────────────────────────
+    readonly property string usageCommand: {
+        var script = Qt.resolvedUrl("../scripts/fetch_usage.sh").toString().replace("file://", "")
+        return "sh '" + script.replace(/'/g, "'\\''") + "'"
+    }
+    // A separate constant source lets manual refresh run without disturbing the polling source.
+    readonly property string manualUsageCommand: root.usageCommand + " --manual"
+
     Plasma5Support.DataSource {
         id: usageFetcher
         engine: "executable"
+        interval: root.usagePollInterval
         connectedSources: []
 
         onNewData: function(sourceName, data) {
             var stdout = (data["stdout"] || "").trim()
-            disconnectSource(sourceName)
-            root.isLoading = false
+            if (sourceName === root.manualUsageCommand) disconnectSource(sourceName)
 
             if (stdout === "NODATA" || stdout.length < 5) {
                 root.errorMsg = i18n.tr("No session logs found")
@@ -533,6 +539,13 @@ PlasmoidItem {
                 // The fetch script emits one line per limit type: the account
                 // limit first, then any extra model quotas (e.g. Codex-Spark).
                 var lines = stdout.split("\n").filter(function(l) { return l.trim().length > 2 })
+                var entry = JSON.parse(lines[0])
+                // Normalize sub-millisecond digits for QML's ISO date parser.
+                var timestamp = String(entry.timestamp || "").replace(/(\.\d{3})\d+/, "$1")
+                var snapshotTime = Date.parse(timestamp)
+                // A manual read can finish before an earlier automatic read.
+                if (root.snapshotAt && snapshotTime < root.snapshotAt.getTime()) return
+
                 var extras = []
                 for (var li = 1; li < lines.length; li++) {
                     try {
@@ -551,7 +564,6 @@ PlasmoidItem {
                 }
                 root.extraQuotas = extras
 
-                var entry = JSON.parse(lines[0])
                 var payload = entry.payload || entry
                 var rateLimits = payload.rate_limits || {}
                 var info = payload.info || {}
@@ -604,8 +616,8 @@ PlasmoidItem {
                 root.lastReasoningTokens = last.reasoning_output_tokens || 0
 
                 // Snapshot time
-                if (entry.timestamp) {
-                    root.snapshotAt = new Date(entry.timestamp)
+                if (!isNaN(snapshotTime)) {
+                    root.snapshotAt = new Date(snapshotTime)
                 }
 
                 root.lastUpdate = Qt.formatTime(new Date(), "hh:mm:ss")
@@ -633,35 +645,8 @@ PlasmoidItem {
         }
     }
 
-    function fetchUsage() {
-        var now = Date.now()
-        if (root.lastFetchTime > 0 && (now - root.lastFetchTime) < 55000) {
-            console.log("Codex Usage: Skipping fetch, too soon since last request")
-            root.isLoading = false
-            return
-        }
-        root.lastFetchTime = now
-        root.isLoading = true
-        root.errorMsg = ""
-
-        var script = Qt.resolvedUrl("../scripts/fetch_usage.sh").toString().replace("file://", "")
-        usageFetcher.connectSource("sh '" + script + "'")
-    }
-
     function refresh() {
-        root.lastFetchTime = 0
-        fetchUsage()
-    }
-
-    // ────────────────────────────────────────────────
-    // Refresh timer
-    // ────────────────────────────────────────────────
-    Timer {
-        id: refreshTimer
-        interval: Math.max(Plasmoid.configuration.refreshInterval || 5, 1) * 60000
-        running: true
-        repeat: true
-        onTriggered: fetchUsage()
+        usageFetcher.connectSource(root.manualUsageCommand)
     }
 
     // ────────────────────────────────────────────────
@@ -1497,7 +1482,7 @@ PlasmoidItem {
         authReader.connectSource("cat ${CODEX_CONFIG_DIR:-$HOME/.codex}/auth.json 2>/dev/null")
         versionReader.connectSource("codex --version 2>/dev/null")
         if (Plasmoid.configuration.enableUpdateCheck !== false) checkForUpdate()
-        fetchUsage()
+        usageFetcher.connectSource(root.usageCommand)
         updateProcessVisibility()
     }
 }
