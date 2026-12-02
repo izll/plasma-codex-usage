@@ -524,7 +524,7 @@ PlasmoidItem {
             root.isLoading = false
             if (root.refreshPending) {
                 root.refreshPending = false
-                Qt.callLater(root.fetchUsage)
+                Qt.callLater(root.fetchUsage, sourceName)
             }
 
             if (stdout === "NODATA" || stdout.length < 5) {
@@ -639,7 +639,7 @@ PlasmoidItem {
 
     property bool refreshPending: false
 
-    function fetchUsage() {
+    function fetchUsage(previousSource) {
         if (root.isLoading) {
             root.refreshPending = true
             return
@@ -649,7 +649,10 @@ PlasmoidItem {
         root.errorMsg = ""
 
         var script = Qt.resolvedUrl("../scripts/fetch_usage.sh").toString().replace("file://", "")
-        usageFetcher.connectSource("sh '" + script + "'")
+        var command = "sh '" + script + "'"
+        // Plasma can replay the previous result if a follow-up immediately reconnects
+        // to the same executable source. Alternate two fixed source names for retries.
+        usageFetcher.connectSource(previousSource === command ? command + " --refresh" : command)
     }
 
     function refresh() {
