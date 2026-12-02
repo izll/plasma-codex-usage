@@ -8,19 +8,24 @@ import org.kde.kirigami as Kirigami
 Item {
     id: compact
 
-    readonly property string effectivePanelStyle: Plasmoid.configuration.panelStyle || "text"
+    readonly property string effectivePanelStyle: root.effectivePanelStyle
 
     // Cap the metrics at the panel's thickness, which the panel fixes: the
     // height in a horizontal panel, the width in a vertical one. When the
-    // widget's own layout stacks its metrics along the thick axis, each one
-    // gets half of it. The desktop is not capped.
+    // widget's layout stacks items along that axis, divide the space among them.
+    // The desktop is not capped.
     readonly property bool inHorizontalPanel: Plasmoid.formFactor === PlasmaCore.Types.Horizontal
     readonly property bool inVerticalPanel: Plasmoid.formFactor === PlasmaCore.Types.Vertical
     readonly property int availableHeight: {
-        if (inHorizontalPanel && compact.height > 0)
-            return Math.max(12, root.isVerticalLayout ? Math.floor(compact.height / 2) - 2 : compact.height)
-        if (inVerticalPanel && compact.width > 0)
-            return Math.max(12, root.isVerticalLayout ? compact.width - 4 : Math.floor(compact.width / 2) - 2)
+        var count = Math.max(1, root.panelLimits.length + (Plasmoid.configuration.showIcon !== false ? 1 : 0))
+        if (inHorizontalPanel && compact.height > 0) {
+            return Math.max(12, root.isVerticalLayout
+                ? Math.floor((compact.height - (count - 1) * usageRow.rowSpacing) / count) : compact.height)
+        }
+        if (inVerticalPanel && compact.width > 0) {
+            return Math.max(12, root.isVerticalLayout ? compact.width - 4
+                : Math.floor((compact.width - (count - 1) * usageRow.columnSpacing) / count))
+        }
         return -1
     }
     function fitted(size) {
@@ -36,7 +41,7 @@ Item {
     readonly property string ringLogoSource: "data:image/svg+xml;utf8," + encodeURIComponent(
         "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill='"
         + Kirigami.Theme.textColor.toString() + "' d='" + compact.openaiKnotPath + "'/></svg>")
-    readonly property int barWidth: Math.round(32 * root.metricsScale)
+    readonly property int barWidth: fitted(Math.round(32 * root.metricsScale))
     // In a vertical layout the widget's height follows usageRow's implicit
     // height, so a bar sized to its parent's height would feed back into it
     // and never settle (plasmashell hangs). Give it its own height there.
@@ -115,90 +120,107 @@ Item {
             color: Kirigami.Theme.negativeTextColor
         }
 
-        // === TEXT STYLE ===
+        Repeater {
+            model: 2
 
-        Rectangle {
-            visible: root.showUsageStats && compact.effectivePanelStyle === "text" && (Plasmoid.configuration.showWeekly !== false) && root.metricsVisible
-            Layout.preferredWidth: compact.dotSize
-            Layout.preferredHeight: compact.dotSize
-            radius: compact.dotSize / 2
-            color: root.getUsageColor(root.weeklyUsagePercent, root.useTimeAware ? root.weeklyTimePct : undefined)
-            opacity: root.hasNetworkError ? 0.5 : 1.0
-        }
+            Loader {
+                id: metric
+                required property int index
+                readonly property var limit: root.panelLimits[index]
+                visible: active
+                active: limit !== undefined && root.showUsageStats && root.metricsVisible
+                opacity: root.isStale || root.hasNetworkError ? 0.5 : 1.0
+                sourceComponent: compact.effectivePanelStyle === "ring" ? ringMetric
+                    : compact.effectivePanelStyle === "bar" ? barMetric : textMetric
+                Layout.preferredWidth: compact.effectivePanelStyle === "ring" ? compact.ringSize
+                    : compact.effectivePanelStyle === "bar" ? compact.barWidth : implicitWidth
+                Layout.preferredHeight: compact.effectivePanelStyle === "ring" ? compact.ringSize
+                    : compact.effectivePanelStyle === "bar" ? compact.barHeight : implicitHeight
 
-        PlasmaComponents.Label {
-            visible: root.showUsageStats && compact.effectivePanelStyle === "text" && (Plasmoid.configuration.showWeekly !== false) && root.metricsVisible
-            text: Math.round(root.shown(root.weeklyUsagePercent)) + "%"
-            font.pixelSize: compact.textFontSize
-            font.bold: true
-            color: root.useTimeAware ? root.getUsageColor(root.weeklyUsagePercent, root.weeklyTimePct) : Kirigami.Theme.textColor
-            opacity: root.hasNetworkError ? 0.5 : 1.0
-        }
+                Component {
+                    id: textMetric
 
-        // === BAR STYLE ===
+                    RowLayout {
+                        spacing: Kirigami.Units.smallSpacing
 
-        Item {
-            visible: root.showUsageStats && compact.effectivePanelStyle === "bar" && (Plasmoid.configuration.showWeekly !== false) && root.metricsVisible
-            Layout.preferredWidth: compact.barWidth
-            Layout.preferredHeight: root.isVerticalLayout ? compact.barHeight : parent.height
-            opacity: root.hasNetworkError ? 0.5 : 1.0
+                        Rectangle {
+                            Layout.preferredWidth: compact.dotSize
+                            Layout.preferredHeight: compact.dotSize
+                            radius: compact.dotSize / 2
+                            color: root.getUsageColor(metric.limit.percent, root.useTimeAware ? metric.limit.elapsed : undefined)
+                        }
 
-            Rectangle {
-                anchors.fill: parent
-                radius: 3
-                color: Kirigami.Theme.backgroundColor
-                border.color: Kirigami.Theme.disabledTextColor
-                border.width: 1
-
-                Rectangle {
-                    anchors.bottom: parent.bottom
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.margins: 1
-                    height: Math.max((parent.height - 2) * Math.min(root.shown(root.weeklyUsagePercent) / 100, 1), 1)
-                    radius: 2
-                    color: root.getUsageColor(root.weeklyUsagePercent, root.useTimeAware ? root.weeklyTimePct : undefined)
+                        PlasmaComponents.Label {
+                            text: Math.round(root.shown(metric.limit.percent)) + "%"
+                            font.pixelSize: compact.textFontSize
+                            font.bold: true
+                            color: root.useTimeAware
+                                ? root.getUsageColor(metric.limit.percent, metric.limit.elapsed) : Kirigami.Theme.textColor
+                        }
+                    }
                 }
 
-                Rectangle {
-                    visible: root.useTimeAware && root.weeklyTimePct >= 0
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.margins: 1
-                    y: parent.height - 1 - (parent.height - 2) * Math.min(Math.max(root.shownTime(root.weeklyTimePct), 0), 100) / 100
-                    height: 2
-                    color: Kirigami.Theme.textColor
-                    opacity: 0.6
+                Component {
+                    id: barMetric
+
+                    Item {
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 3
+                            color: Kirigami.Theme.backgroundColor
+                            border.color: Kirigami.Theme.disabledTextColor
+                            border.width: 1
+
+                            Rectangle {
+                                anchors.bottom: parent.bottom
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.margins: 1
+                                height: Math.max((parent.height - 2) * Math.min(root.shown(metric.limit.percent) / 100, 1), 1)
+                                radius: 2
+                                color: root.getUsageColor(metric.limit.percent, root.useTimeAware ? metric.limit.elapsed : undefined)
+                            }
+
+                            Rectangle {
+                                visible: root.useTimeAware && metric.limit.elapsed >= 0
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.margins: 1
+                                y: parent.height - 1 - (parent.height - 2) * Math.min(Math.max(root.shownTime(metric.limit.elapsed), 0), 100) / 100
+                                height: 2
+                                color: Kirigami.Theme.textColor
+                                opacity: 0.6
+                            }
+                        }
+
+                        PlasmaComponents.Label {
+                            anchors.centerIn: parent
+                            text: Math.round(root.shown(metric.limit.percent))
+                            font.pixelSize: compact.barFontSize
+                            font.bold: true
+                            color: Kirigami.Theme.textColor
+                            style: Text.Outline
+                            styleColor: Kirigami.Theme.backgroundColor
+                        }
+                    }
+                }
+
+                Component {
+                    id: ringMetric
+
+                    UsageRing {
+                        percent: root.shown(metric.limit.percent)
+                        ringColor: root.getUsageColor(metric.limit.percent, root.useTimeAware ? metric.limit.elapsed : undefined)
+                        markerRel: root.useTimeAware && metric.limit.elapsed >= 0 ? root.shownTime(metric.limit.elapsed) / 100 : -1
+                        lineWidth: compact.ringLineWidth
+                        fontScale: compact.ringFontScale
+                        cornerLabel: Plasmoid.configuration.showWindowLabels === true ? root.windowLabel(metric.limit.minutes) : ""
+                        centerIcon: (Plasmoid.configuration.ringCenter || "percent").indexOf("logo") === 0 ? compact.ringLogoSource : ""
+                        logoScale: Math.max(50, Math.min(Plasmoid.configuration.ringLogoSize || 85, 100)) / 100
+                        centerPercentOverlay: (Plasmoid.configuration.ringCenter || "percent") === "logo_percent"
+                    }
                 }
             }
-
-            PlasmaComponents.Label {
-                anchors.centerIn: parent
-                text: Math.round(root.shown(root.weeklyUsagePercent))
-                font.pixelSize: compact.barFontSize
-                font.bold: true
-                color: Kirigami.Theme.textColor
-                style: Text.Outline
-                styleColor: Kirigami.Theme.backgroundColor
-            }
-        }
-
-        // === RING STYLE ===
-
-        UsageRing {
-            visible: root.showUsageStats && compact.effectivePanelStyle === "ring" && (Plasmoid.configuration.showWeekly !== false) && root.metricsVisible
-            Layout.preferredWidth: compact.ringSize
-            Layout.preferredHeight: compact.ringSize
-            opacity: root.hasNetworkError ? 0.5 : 1.0
-            percent: root.shown(root.weeklyUsagePercent)
-            ringColor: root.getUsageColor(root.weeklyUsagePercent, root.useTimeAware ? root.weeklyTimePct : undefined)
-            markerRel: root.useTimeAware && root.weeklyTimePct >= 0 ? root.shownTime(root.weeklyTimePct) / 100 : -1
-            lineWidth: compact.ringLineWidth
-            fontScale: compact.ringFontScale
-            cornerLabel: Plasmoid.configuration.showWindowLabels === true ? root.windowLabel(root.weeklyWindowMinutes) : ""
-            centerIcon: (Plasmoid.configuration.ringCenter || "percent").indexOf("logo") === 0 ? compact.ringLogoSource : ""
-            logoScale: Math.max(50, Math.min(Plasmoid.configuration.ringLogoSize || 85, 100)) / 100
-            centerPercentOverlay: (Plasmoid.configuration.ringCenter || "percent") === "logo_percent"
         }
 
         // Error text

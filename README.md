@@ -10,7 +10,7 @@ A KDE Plasma 6 widget that displays your OpenAI Codex CLI usage statistics in th
 
 - **100% Local**: Reads rate-limit snapshots from Codex CLI session logs (`~/.codex/sessions/`) — no network calls, no API keys
   ![Panel](screenshots/panel.png)
-- **Weekly & Secondary Limits**: Usage percentages with reset countdowns, straight from the Codex CLI's own `rate_limits` data
+- **Usage Windows**: Account limits, such as five-hour and weekly, shown in the panel and popup with reset countdowns in the popup
 - **Show Remaining**: Optionally show how much of each limit is left instead of how much is used
 - **Time-Proportional Coloring**: Colors based on elapsed time vs usage ratio (configurable, can switch to fixed thresholds)
 - **Card Popup**: Modern card-based popup with configurable card order and visibility
@@ -25,7 +25,7 @@ A KDE Plasma 6 widget that displays your OpenAI Codex CLI usage statistics in th
 - **Process Visibility**: Hide widget or usage when Codex is not running
 - **Configurable Refresh**: Adjustable polling interval
 - **Local Cache**: Remembers last data on restart
-- **Stale Detection**: Widget dims when data is outdated
+- **Stale Detection**: The popup shows the age of the Codex snapshot, and panel metrics dim when that snapshot is outdated
 - **Configurable Background Opacity**: Adjustable transparency for desktop placement
 - **15 Languages**: EN, HU, DE, FR, ES, IT, PT, RU, PL, NL, TR, JA, KO, ZH-CN, ZH-TW
 - **No Dependencies**: Pure QML + POSIX shell, no Python or external tools required
@@ -55,11 +55,11 @@ cd plasma-codex-usage
 
 1. Make sure you're logged in to Codex CLI (run `codex` in a terminal at least once)
 2. Add the widget to your panel: right-click panel → "Add Widgets..." → search for "Codex Usage"
-3. The widget reads the latest rate-limit snapshot from your local session logs and refreshes periodically
+3. The widget reads the latest rate-limit snapshot from your local session logs and refreshes periodically. Run a Codex request to record a new snapshot when the displayed data is stale.
 
 ## How It Works
 
-The Codex CLI writes a `rate_limits` snapshot into its session logs (`~/.codex/sessions/*.jsonl`) with every request. The widget tails the most recent logs and displays the latest snapshot — so the data is exactly what the CLI itself last saw, with zero extra API traffic. Account email and plan are read locally from `~/.codex/auth.json`.
+The Codex CLI writes `rate_limits` snapshots to local session logs. The widget reads recent logs and displays the latest account snapshot it finds with zero extra API traffic. It reads the account email and plan from the local `auth.json`. These files are under `$CODEX_HOME` when set and `~/.codex` by default. The widget also accepts `CODEX_CONFIG_DIR` as an explicit override.
 
 ## Credits
 
