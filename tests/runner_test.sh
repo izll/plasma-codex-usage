@@ -1,0 +1,206 @@
+#!/bin/sh
+# Tests contents/scripts/usage_report.sh against tests/fake-codex.sh.
+# Run: sh tests/runner_test.sh   (exit status 0 when every check passes)
+
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+SCRIPT="$HERE/../contents/scripts/usage_report.sh"
+FAKE="$HERE/fake-codex.sh"
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/codex-runner-test.XXXXXX") || exit 1
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/run" "$WORK/home/.codex" "$WORK/cfg-a" "$WORK/cfg-b"
+chmod 700 "$WORK/run"
+STATE="$WORK/run/codex-usage-widget"
+
+PASS=0
+FAIL=0
+ok() { PASS=$((PASS + 1)); }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL: $*"; }
+check() { # name, command...
+    name=$1; shift
+    if "$@"; then ok; else bad "$name"; fi
+}
+has() { printf '%s\n' "$OUT" | grep -q -- "$1"; }
+hasnt() { ! printf '%s\n' "$OUT" | grep -q -- "$1"; }
+line() { printf '%s\n' "$OUT" | grep -- "^$1" | head -n 1; }
+runs() { [ -f "$WORK/log" ] && grep -c '^run' "$WORK/log" || echo 0; }
+reports() { ls "$STATE"/*.report 2>/dev/null | wc -l | tr -d ' '; }
+leftovers() { ls -A "$STATE" 2>/dev/null | grep -c '^\.' ; }
+
+# Clean environment: no real codex, no real runtime dir or Codex home
+runner() {
+    env -i PATH=/usr/bin:/bin HOME="$WORK/home" ${NORUNTIME:-XDG_RUNTIME_DIR="$WORK/run"} \
+        CODEX_USAGE_CLI="${CLI-$FAKE}" CODEX_USAGE_HOME_LOOKUP=0 FAKE_LOG="$WORK/log" \
+        FAKE_MODE="${MODE:-ok}" CODEX_USAGE_TTL="${TTL:-60}" CODEX_USAGE_TIMEOUT="${TMO:-20}" \
+        ${CHOME:+CODEX_HOME="$CHOME"} ${CCFG:+CODEX_CONFIG_DIR="$CCFG"} sh "$SCRIPT" "$@"
+}
+reset_state() { rm -rf "$STATE" "$WORK/log"; }
+
+chmod +x "$FAKE"
+
+# 1. No Codex CLI
+OUT=$(CLI="$WORK/nonexistent" runner poll)
+check "nocli output" [ "$OUT" = "NOCLI" ]
+
+# 2. No runtime folder: nothing runs
+reset_state
+OUT=$(NORUNTIME=XDG_RUNTIME_DIR= runner poll)
+check "noruntime output" [ "$OUT" = "ERROR noruntime" ]
+check "noruntime no run" [ "$(runs)" = "0" ]
+
+# 3. No Codex home: nothing runs, nothing is created
+reset_state
+OUT=$(CHOME="$WORK/missing" runner poll)
+check "nohome output" [ "$OUT" = "ERROR nohome" ]
+check "nohome not created" [ ! -e "$WORK/missing" ]
+check "nohome no run" [ "$(runs)" = "0" ]
+
+# 4. Signed in, first poll asks the app-server
+reset_state
+OUT=$(runner poll)
+check "version line" [ "$(line VERSION)" = "VERSION 9.9.9" ]
+check "account line" has '^ACCOUNT {"id":2,"result":{"account":{"type":"chatgpt"'
+check "result line" has '^RESULT {"id":3,"result":{"ordinaryUsageAllowed":true'
+check "no notifications" hasnt 'configWarning'
+check "no error" hasnt '^ERROR'
+check "status fresh" [ "$(line STATUS)" = "STATUS 0 0 0" ]
+check "one run" [ "$(runs)" = "1" ]
+check "default home not passed" grep -q '^run home=unset$' "$WORK/log"
+check "method order" [ "$(grep '^method' "$WORK/log" | tr '\n' ' ')" = "method initialize method initialized method account/read method account/rateLimits/read " ]
+check "state mode 700" [ "$(stat -c %a "$STATE")" = "700" ]
+check "report mode 600" [ "$(stat -c %a "$STATE"/*.report)" = "600" ]
+check "no temp files" [ "$(leftovers)" = "0" ]
+
+# 5. A second poll within the TTL shares the report
+OUT=$(runner poll)
+check "cached status" has '^STATUS 0 1 [0-9]'
+check "cached result" has '^RESULT {"id":3'
+check "still one run" [ "$(runs)" = "1" ]
+
+# 6. force and TTL 0 always ask
+OUT=$(runner force)
+check "force fresh" [ "$(line STATUS)" = "STATUS 0 0 0" ]
+check "force ran" [ "$(runs)" = "2" ]
+OUT=$(TTL=0 runner poll)
+check "ttl0 ran" [ "$(runs)" = "3" ]
+
+# 7. Concurrent polls: one run under the lock, the other reads its report
+reset_state
+runner poll >"$WORK/out1" &
+P1=$!
+sleep 0.3
+OUT=$(MODE=slowstart runner poll)
+wait "$P1"
+check "lock second got result" has '^RESULT {"id":3'
+check "lock first got result" grep -q '^RESULT {"id":3' "$WORK/out1"
+check "lock one run" [ "$(runs)" = "1" ]
+reset_state
+MODE=slowstart runner poll >"$WORK/out1" &
+P1=$!
+sleep 0.5
+OUT=$(MODE=slowstart runner poll)
+wait "$P1"
+check "lock waits for slow run" [ "$(runs)" = "1" ]
+check "lock shares slow run" has '^STATUS 0 1 '
+
+# 8. A slow first start within the timeout still answers
+reset_state
+OUT=$(MODE=slowstart runner poll)
+check "slowstart result" has '^RESULT {"id":3'
+
+# 9. Timeout: no answer, nothing cached, no temp files, bounded time
+reset_state
+T0=$(date +%s)
+OUT=$(MODE=slow TMO=2 runner poll)
+T1=$(date +%s)
+check "timeout marker" has '^ERROR timeout$'
+check "timeout status" has '^STATUS 12[44] 0 0$\|^STATUS 137 0 0$'
+check "timeout no cache" [ "$(reports)" = "0" ]
+check "timeout no temp files" [ "$(leftovers)" = "0" ]
+check "timeout bounded" [ $((T1 - T0)) -le 8 ]
+
+# 10. A server that dies at once: quick, scrubbed, nothing cached
+reset_state
+T0=$(date +%s)
+OUT=$(MODE=dies runner poll)
+T1=$(date +%s)
+check "dies marker" has '^ERROR noresponse 2$'
+check "dies stderr" has '^STDERR error: unrecognized subcommand'
+check "dies no jwt" hasnt 'eyJhbGci'
+check "dies no key" hasnt 'sk-proj'
+check "dies quick" [ $((T1 - T0)) -le 3 ]
+check "dies no cache" [ "$(reports)" = "0" ]
+
+# 11. Signed out (what the real server answers with an empty CODEX_HOME)
+reset_state
+OUT=$(MODE=signedout runner poll)
+check "signedout marker" has '^ERROR signedout$'
+check "signedout account null" has '^ACCOUNT {"id":2,"result":{"account":null'
+check "signedout raw error" has '^RESULT {"error":{"code":-32600'
+check "signedout cached" [ "$(reports)" = "1" ]
+reset_state
+OUT=$(MODE=apikey runner poll)
+check "apikey marker" has '^ERROR signedout$'
+
+# 12. Other JSON-RPC errors
+reset_state
+OUT=$(MODE=rpcerror runner poll)
+check "rpc marker" has '^ERROR rpc -32603$'
+
+# 13. Codex home: CODEX_HOME, then the old CODEX_CONFIG_DIR; one report each
+reset_state
+OUT=$(CHOME="$WORK/cfg-a" runner poll)
+check "CODEX_HOME passed" grep -q "^run home=$WORK/cfg-a\$" "$WORK/log"
+OUT=$(CCFG="$WORK/cfg-b" runner poll)
+check "CODEX_CONFIG_DIR as CODEX_HOME" grep -q "^run home=$WORK/cfg-b\$" "$WORK/log"
+OUT=$(runner poll)
+check "one report per home" [ "$(reports)" = "3" ]
+check "three runs" [ "$(runs)" = "3" ]
+
+# 14. A state folder that is a link is refused
+reset_state
+mkdir -p "$WORK/elsewhere"
+ln -s "$WORK/elsewhere" "$STATE"
+OUT=$(runner poll)
+check "symlink state refused" has '^ERROR state '
+check "symlink no run" [ "$(runs)" = "0" ]
+rm -f "$STATE"
+mkdir -m 755 "$STATE"
+OUT=$(runner poll)
+check "loose mode fixed" [ "$(stat -c %a "$STATE")" = "700" ]
+check "loose mode result" has '^RESULT {"id":3'
+
+# 15. Stopped from outside mid-run: no report, no temp files
+reset_state
+runner poll >/dev/null &
+P1=$!
+MODE=slowstart runner force >"$WORK/out2" &
+P2=$!
+wait "$P1"
+sleep 0.5
+rm -f "$STATE"/*.report
+kill -TERM "$P2" 2>/dev/null
+wait "$P2"
+check "term no report" [ "$(reports)" = "0" ]
+check "term no temp files" [ "$(leftovers)" = "0" ]
+
+# 16. Only the read-only methods were ever sent, in any test above
+reset_state
+for m in ok signedout rpcerror slowstart apikey; do MODE=$m TTL=0 runner poll >/dev/null; done
+check "methods seen" [ -s "$WORK/log" ]
+check "only allowed methods" sh -c "! grep '^method' \"\$1\" | grep -vqxE 'method (initialize|initialized|account/read|account/rateLimits/read)'" _ "$WORK/log"
+# ...the script's messages carry no other method...
+check "script messages" sh -c "! grep '^MSG_' \"\$1\" | grep -o '\"method\":\"[^\"]*\"' | grep -vqxE '\"method\":\"(initialize|initialized|account/read|account/rateLimits/read)\"'" _ "$SCRIPT"
+check "four messages" [ "$(grep -c '^MSG_' "$SCRIPT")" = "4" ]
+# ...and its send() refuses anything else
+sed -n '/^send() {/,/^}/p' "$SCRIPT" >"$WORK/send.sh"
+for m in account/rateLimitResetCredit/consume account/logout account/login/start config/value/write thread/start ""; do
+    OUT=$(sh -c '. "$1"; send "$2"' _ "$WORK/send.sh" "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"$m\"}" 2>/dev/null)
+    RC=$?
+    check "send refuses '$m'" [ "$RC" -ne 0 ] && [ -z "$OUT" ]
+done
+OUT=$(sh -c '. "$1"; send "$2"' _ "$WORK/send.sh" '{"jsonrpc":"2.0","id":3,"method":"account/rateLimits/read","params":null}')
+check "send passes a read" [ "$OUT" = '{"jsonrpc":"2.0","id":3,"method":"account/rateLimits/read","params":null}' ]
+
+echo "runner_test: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
