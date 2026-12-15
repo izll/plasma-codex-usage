@@ -1,10 +1,15 @@
 #!/bin/sh
 # Read the latest Codex CLI rate-limit snapshot from local session logs.
-# No network calls — everything comes from ~/.codex/sessions/.
+# No network calls — everything comes from ~/.codex/sessions/. This is the
+# fallback when the live source (usage_report.sh) has no answer, and the
+# source of the token statistics.
+#
+# Codex's home is CODEX_HOME; CODEX_CONFIG_DIR, which earlier versions of the
+# widget read, still counts when CODEX_HOME is unset.
 #
 # Output: JSON with usage data, or "NODATA" if no logs found.
 
-CODEX_DIR="${CODEX_CONFIG_DIR:-$HOME/.codex}"
+CODEX_DIR="${CODEX_HOME:-${CODEX_CONFIG_DIR:-$HOME/.codex}}"
 SESSIONS="$CODEX_DIR/sessions"
 
 if [ ! -d "$SESSIONS" ]; then
