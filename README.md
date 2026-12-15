@@ -63,7 +63,7 @@ cd plasma-codex-usage
 
 Several widgets share one answer per minute: the report is kept in `$XDG_RUNTIME_DIR/codex-usage-widget/` (a private folder, mode 700) under a lock. The Refresh button always asks again.
 
-**Fallback.** When Codex is not installed, not signed in, or the app-server does not answer, the widget shows the newest `rate_limits` snapshot from the Codex session logs (`~/.codex/sessions/*.jsonl`) instead, with a note in the popup. Codex writes those only while it is being used, so they can be old: a window whose reset time has passed is shown as 0%. The session logs are also where the token statistics come from.
+**Fallback.** When Codex is not installed or not signed in, the widget shows the newest `rate_limits` snapshot from the Codex session logs (`~/.codex/sessions/*.jsonl`) instead, with a note in the popup. If a single live request fails (a timeout, a backend error), the last live values stay on screen, marked as possibly stale, unless the session logs hold a newer snapshot. Codex writes those only while it is being used, so they can be old: a window whose reset time has passed is shown as 0%. The session logs are also where the token statistics come from.
 
 **Codex home.** Like Codex, the widget uses `CODEX_HOME` when it is set in plasmashell's environment, else `~/.codex`. (`CODEX_CONFIG_DIR`, which earlier versions read, still works when `CODEX_HOME` is unset.)
 
@@ -74,7 +74,7 @@ Several widgets share one answer per minute: the report is kept in `$XDG_RUNTIME
   `sh ~/.local/share/plasma/plasmoids/com.github.izll.codexusage/contents/scripts/usage_report.sh force`.
   `NOCLI` means `codex` was not found (the widget looks on `PATH`, in nvm's folders, `~/.local/bin`, `~/.npm-global/bin`, and finally asks a login shell); `ERROR timeout` means the app-server did not answer within 20 seconds; `ERROR noresponse` usually means a Codex version without `app-server` — update Codex.
 - **Logs**: `journalctl --user -f | grep -i codex` shows each refresh ("live usage" or why it fell back).
-- **"Hide when Codex is not running" never hides**: the widget's own `codex app-server` is ignored, but other Codex processes count, including an IDE extension or Codex's own app-server daemon.
+- **"Hide when Codex is not running"**: only the Codex CLI and `codex exec` count as running. No `codex app-server` counts — not Codex's own background daemon, not an IDE or remote server, and not the one the widget starts for a moment.
 
 ## File Structure
 

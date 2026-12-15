@@ -94,11 +94,19 @@ These come from real bugs; please keep them.
   a polled DataSource's `connectedSources` synchronously in its own
   `onNewData` (SignalRelay crash, Claude Usage #32); start the next source
   with `Qt.callLater`.
-- **The process check must ignore the widget's own Codex processes.**
-  `usage_report.sh` starts `codex app-server`; `usageparse.js`
-  (`countUserCodexProcesses`) drops everything under the widget's scripts
-  and, while this widget's run is in flight, any app-server. Otherwise the
-  hide modes flicker.
+- **Only the interactive CLI and `codex exec` count as "Codex running".**
+  `usageparse.js` (`countUserCodexProcesses`) never counts a `codex
+  app-server` (Codex's own background daemon, IDE and remote servers, the
+  widget's own) nor anything under the widget's scripts (parent chain).
+  Counting app-servers made the hide modes flicker.
+- **A failed live run is not a reason to show the session logs.** A
+  temporary failure keeps the last live values (stale); the logs replace
+  them only when the live source is gone for good or the log snapshot is
+  newer (`usageparse.chooseUsage`). A switch between the two sources must
+  never send a notification or record a trend sample.
+- **`send()` compares whole messages.** It accepts exactly the four
+  constant `MSG_*` strings; never go back to parsing the method name out
+  of a message (a nested "method" key slipped through that way).
 - **User-supplied paths go through `shQuote()`** in `main.qml`.
 - **Executable commands must be constant strings.** Every distinct command
   passed to an `executable` `Plasma5Support.DataSource` stays in plasmashell's
