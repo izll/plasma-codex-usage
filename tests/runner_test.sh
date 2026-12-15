@@ -27,9 +27,11 @@ runs() { [ -f "$WORK/log" ] && grep -c '^run' "$WORK/log" || echo 0; }
 reports() { ls "$STATE"/*.report 2>/dev/null | wc -l | tr -d ' '; }
 leftovers() { ls -A "$STATE" 2>/dev/null | grep -c '^\.' ; }
 
-# Clean environment: no real codex, no real runtime dir or Codex home
+# Clean environment: no real codex, no real runtime dir or Codex home.
+# EXEC=exec makes a background subshell become the runner, so its $! is the
+# runner's own pid.
 runner() {
-    env -i PATH=/usr/bin:/bin HOME="$WORK/home" ${NORUNTIME:-XDG_RUNTIME_DIR="$WORK/run"} \
+    $EXEC env -i PATH=/usr/bin:/bin HOME="$WORK/home" ${NORUNTIME:-XDG_RUNTIME_DIR="$WORK/run"} \
         CODEX_USAGE_CLI="${CLI-$FAKE}" CODEX_USAGE_HOME_LOOKUP=0 FAKE_LOG="$WORK/log" \
         FAKE_MODE="${MODE:-ok}" CODEX_USAGE_TTL="${TTL:-60}" CODEX_USAGE_TIMEOUT="${TMO:-20}" \
         ${CHOME:+CODEX_HOME="$CHOME"} ${CCFG:+CODEX_CONFIG_DIR="$CCFG"} sh "$SCRIPT" "$@"
@@ -170,19 +172,21 @@ OUT=$(runner poll)
 check "loose mode fixed" [ "$(stat -c %a "$STATE")" = "700" ]
 check "loose mode result" has '^RESULT {"id":3'
 
-# 15. Stopped from outside mid-run: no report, no temp files
+# 15. Stopped from outside mid-run: it exits 143 once the app-server talk
+# ends, writes no report and leaves no temp files, also not later
 reset_state
-runner poll >/dev/null &
-P1=$!
-MODE=slowstart runner force >"$WORK/out2" &
+(MODE=slowstart EXEC=exec runner force >"$WORK/out2") &
 P2=$!
-wait "$P1"
-sleep 0.5
-rm -f "$STATE"/*.report
-kill -TERM "$P2" 2>/dev/null
+sleep 0.7
+kill -TERM "$P2"
 wait "$P2"
+RC=$?
+check "term exit 143" [ "$RC" = "143" ]
+check "term no output" [ ! -s "$WORK/out2" ]
 check "term no report" [ "$(reports)" = "0" ]
 check "term no temp files" [ "$(leftovers)" = "0" ]
+sleep 1
+check "term nothing later" [ "$(reports)" = "0" ] && [ "$(leftovers)" = "0" ]
 
 # 16. Only the read-only methods were ever sent, in any test above
 reset_state
