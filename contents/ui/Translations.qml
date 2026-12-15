@@ -159,7 +159,8 @@ QtObject {
             "Usage limit reached": "Usage limit reached",
             "Codex is not signed in": "Codex is not signed in",
             "Live usage unavailable": "Live usage unavailable",
-            "showing session logs": "showing session logs"
+            "showing session logs": "showing session logs",
+            "By Model": "By Model"
         },
         "hu_HU": {
             "Metrics size (panel and popup):": "Mérőszám méret (panel és felugró):",
@@ -304,7 +305,8 @@ QtObject {
             "Usage limit reached": "Használati korlát elérve",
             "Codex is not signed in": "A Codex nincs bejelentkezve",
             "Live usage unavailable": "Élő használati adat nem érhető el",
-            "showing session logs": "munkamenet naplók alapján"
+            "showing session logs": "munkamenet naplók alapján",
+            "By Model": "Modellenként"
         },
         "de_DE": {
             "Metrics size (panel and popup):": "Metrikgröße (Leiste und Popup):",
@@ -443,7 +445,9 @@ QtObject {
             "Usage limit reached": "Nutzungslimit erreicht",
             "Codex is not signed in": "Codex ist nicht angemeldet",
             "Live usage unavailable": "Live-Nutzung nicht verfügbar",
-            "showing session logs": "Daten aus Sitzungsprotokollen"
+            "showing session logs": "Daten aus Sitzungsprotokollen",
+            "By Model": "Nach Modell",
+            "By Model (Weekly)": "Nach Modell (wöchentlich)"
         },
         "fr_FR": {
             "Metrics size (panel and popup):": "Taille des métriques (panneau et fenêtre):",
@@ -582,7 +586,9 @@ QtObject {
             "Usage limit reached": "Limite d'utilisation atteinte",
             "Codex is not signed in": "Codex n'est pas connecté",
             "Live usage unavailable": "Utilisation en direct indisponible",
-            "showing session logs": "données des journaux de session"
+            "showing session logs": "données des journaux de session",
+            "By Model": "Par modèle",
+            "By Model (Weekly)": "Par modèle (hebdomadaire)"
         },
         "es_ES": {
             "Metrics size (panel and popup):": "Tamaño de las métricas (panel y ventana):",
@@ -721,7 +727,9 @@ QtObject {
             "Usage limit reached": "Límite de uso alcanzado",
             "Codex is not signed in": "Codex no ha iniciado sesión",
             "Live usage unavailable": "Uso en vivo no disponible",
-            "showing session logs": "datos de los registros de sesión"
+            "showing session logs": "datos de los registros de sesión",
+            "By Model": "Por modelo",
+            "By Model (Weekly)": "Por modelo (semanal)"
         },
         "it_IT": {
             "Metrics size (panel and popup):": "Dimensione metriche (pannello e popup):",
@@ -860,7 +868,9 @@ QtObject {
             "Usage limit reached": "Limite di utilizzo raggiunto",
             "Codex is not signed in": "Codex non ha effettuato l'accesso",
             "Live usage unavailable": "Utilizzo in tempo reale non disponibile",
-            "showing session logs": "dati dai log di sessione"
+            "showing session logs": "dati dai log di sessione",
+            "By Model": "Per modello",
+            "By Model (Weekly)": "Per modello (settimanale)"
         },
         "pt_BR": {
             "Metrics size (panel and popup):": "Tamanho das métricas (painel e popup):",
@@ -999,7 +1009,9 @@ QtObject {
             "Usage limit reached": "Limite de uso atingido",
             "Codex is not signed in": "O Codex não está conectado",
             "Live usage unavailable": "Uso em tempo real indisponível",
-            "showing session logs": "dados dos logs de sessão"
+            "showing session logs": "dados dos logs de sessão",
+            "By Model": "Por modelo",
+            "By Model (Weekly)": "Por modelo (semanal)"
         },
         "ru_RU": {
             "Metrics size (panel and popup):": "Размер метрик (панель и окно):",
@@ -1138,7 +1150,9 @@ QtObject {
             "Usage limit reached": "Лимит использования исчерпан",
             "Codex is not signed in": "Codex не выполнил вход",
             "Live usage unavailable": "Данные в реальном времени недоступны",
-            "showing session logs": "данные из журналов сессий"
+            "showing session logs": "данные из журналов сессий",
+            "By Model": "По моделям",
+            "By Model (Weekly)": "По моделям (за неделю)"
         },
         "pl_PL": {
             "Metrics size (panel and popup):": "Rozmiar wskaźników (panel i okno):",
@@ -1277,7 +1291,9 @@ QtObject {
             "Usage limit reached": "Osiągnięto limit użycia",
             "Codex is not signed in": "Codex nie jest zalogowany",
             "Live usage unavailable": "Bieżące użycie niedostępne",
-            "showing session logs": "dane z dzienników sesji"
+            "showing session logs": "dane z dzienników sesji",
+            "By Model": "Według modelu",
+            "By Model (Weekly)": "Według modelu (tygodniowo)"
         },
         "nl_NL": {
             "Metrics size (panel and popup):": "Metriekgrootte (paneel en pop-up):",
@@ -1416,7 +1432,9 @@ QtObject {
             "Usage limit reached": "Gebruikslimiet bereikt",
             "Codex is not signed in": "Codex is niet aangemeld",
             "Live usage unavailable": "Live gebruik niet beschikbaar",
-            "showing session logs": "gegevens uit sessielogboeken"
+            "showing session logs": "gegevens uit sessielogboeken",
+            "By Model": "Per model",
+            "By Model (Weekly)": "Per model (wekelijks)"
         },
         "tr_TR": {
             "Metrics size (panel and popup):": "Ölçüm boyutu (panel ve açılır pencere):",
@@ -1555,7 +1573,9 @@ QtObject {
             "Usage limit reached": "Kullanım sınırına ulaşıldı",
             "Codex is not signed in": "Codex'te oturum açılmamış",
             "Live usage unavailable": "Canlı kullanım verisi yok",
-            "showing session logs": "oturum günlüklerinden"
+            "showing session logs": "oturum günlüklerinden",
+            "By Model": "Modele göre",
+            "By Model (Weekly)": "Modele göre (haftalık)"
         },
         "ja_JP": {
             "Metrics size (panel and popup):": "メトリクスサイズ (パネルとポップアップ):",
@@ -1694,7 +1714,9 @@ QtObject {
             "Usage limit reached": "使用上限に達しました",
             "Codex is not signed in": "Codex にサインインしていません",
             "Live usage unavailable": "ライブ使用量を取得できません",
-            "showing session logs": "セッションログを表示中"
+            "showing session logs": "セッションログを表示中",
+            "By Model": "モデル別",
+            "By Model (Weekly)": "モデル別（週間）"
         },
         "ko_KR": {
             "Metrics size (panel and popup):": "지표 크기 (패널 및 팝업):",
@@ -1833,7 +1855,9 @@ QtObject {
             "Usage limit reached": "사용 한도 도달",
             "Codex is not signed in": "Codex에 로그인되어 있지 않음",
             "Live usage unavailable": "실시간 사용량을 가져올 수 없음",
-            "showing session logs": "세션 로그 표시 중"
+            "showing session logs": "세션 로그 표시 중",
+            "By Model": "모델별",
+            "By Model (Weekly)": "모델별 (주간)"
         },
         "zh_CN": {
             "Metrics size (panel and popup):": "指标大小 (面板和弹窗):",
@@ -1972,7 +1996,9 @@ QtObject {
             "Usage limit reached": "已达使用上限",
             "Codex is not signed in": "Codex 未登录",
             "Live usage unavailable": "无法获取实时用量",
-            "showing session logs": "显示会话日志数据"
+            "showing session logs": "显示会话日志数据",
+            "By Model": "按模型",
+            "By Model (Weekly)": "按模型（每周）"
         },
         "zh_TW": {
             "Metrics size (panel and popup):": "指標大小 (面板和彈出視窗):",
@@ -2111,7 +2137,9 @@ QtObject {
             "Usage limit reached": "已達使用上限",
             "Codex is not signed in": "Codex 未登入",
             "Live usage unavailable": "無法取得即時用量",
-            "showing session logs": "顯示工作階段記錄資料"
+            "showing session logs": "顯示工作階段記錄資料",
+            "By Model": "依模型",
+            "By Model (Weekly)": "依模型（每週）"
         }
     })
 

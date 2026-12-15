@@ -72,6 +72,7 @@ Item {
                      resultLine(liveResult(snapshot(win(0, 300, future5h), win(31, 10080, futureWeek)))), "STATUS 0 0 0"])
         eq("live state", r.state, "ok")
         eq("live version", r.version, "0.177.4")
+        eq("live reordered keys", P.parseRunnerOutput('RESULT { "result": {"rateLimits": null}, "jsonrpc": "2.0", "id": 3 }\n').result.result.rateLimits, null)
         eq("live main is weekly", slot(r.usage.weekly), ["weekly", 10080, 31, futureWeek * 1000, false])
         eq("live second is 5h", slot(r.usage.secondary), ["session", 300, 0, future5h * 1000, false])
         eq("live plan", r.usage.plan, "Plus")
@@ -99,8 +100,9 @@ Item {
         eq("weekly only no second", r.usage.secondary, null)
 
         r = run([resultLine(liveResult(snapshot(null, null)))])
-        eq("no windows state", r.state, "ok")
-        eq("no windows main", r.usage.weekly, null)
+        eq("no windows is no data", [r.state, r.reason, r.usage], ["error", "nowindows", null])
+        r = run([resultLine({ ordinaryUsageAllowed: true, rateLimits: null })])
+        eq("null rateLimits is no data", [r.state, r.reason], ["error", "nowindows"])
     }
 
     function testPastReset() {
@@ -138,7 +140,11 @@ Item {
         r = run([resultLine(liveResult(snapshot(win(1, 300), null, { spendControlReached: true })))])
         eq("spend flag", r.usage.limitReached, true)
         r = run([resultLine(liveResult(snapshot(win(1, 300), null), { ordinaryUsageAllowed: false }))])
-        eq("not allowed flag", r.usage.limitReached, true)
+        eq("not allowed alone is no banner", r.usage.limitReached, false)
+        r = run([resultLine(liveResult(snapshot(win(100, 300, future5h), win(40, 10080, futureWeek))))])
+        eq("full window flag", r.usage.limitReached, true)
+        r = run([resultLine(liveResult(snapshot(win(100, 300, past), win(40, 10080, futureWeek))))])
+        eq("full but reset window no flag", r.usage.limitReached, false)
         r = run([resultLine(liveResult(snapshot(win(1, 300), null, { credits: { hasCredits: true, unlimited: false, balance: "12.5" } }), { rateLimitResetCredits: null }))])
         eq("credits balance", r.usage.credits, { hasCredits: true, unlimited: false, balance: "12.5" })
         eq("no reset credits", r.usage.resetCreditsAvailable, 0)
@@ -163,6 +169,12 @@ Item {
         eq("apikey state", r.state, "signedout")
         eq("apikey reason", r.reason, "apikey")
 
+        r = run([account("a@b.invalid", "plus"), 'RESULT {"error":{"code":-32603,"message":"auth token refresh failed: network unreachable"},"id":3}', "ERROR rpc -32603"])
+        eq("auth mention is temporary", [r.state, r.reason], ["error", "rpc -32603"])
+        r = run(['ACCOUNT {"id":2,"result":{"account":null,"requiresOpenaiAuth":false}}', 'RESULT {"error":{"code":-32603,"message":"x"},"id":3}'])
+        eq("account null without auth requirement", r.state, "error")
+        r = run(['ACCOUNT {"id":2,"result":{"account":null,"requiresOpenaiAuth":true}}', 'RESULT {"error":{"code":-32603,"message":"x"},"id":3}'])
+        eq("account null requiring auth", r.state, "signedout")
         r = run([account("a@b.invalid", "plus"), 'RESULT {"error":{"code":-32603,"message":"backend unavailable"},"id":3}', "ERROR rpc -32603"])
         eq("rpc state", r.state, "error")
         eq("rpc reason", r.reason, "rpc -32603")
@@ -246,7 +258,6 @@ Item {
 
     function testProcessCheck() {
         var ps = [
-            "  100     1 /usr/bin/plasmashell --no-respawn",
             "  200   100 /bin/sh -c ps -eo pid=,ppid=,args= 2>/dev/null | grep -i codex",
             "  201   200 grep -i codex",
             "  300   100 sh '/home/u/.local/share/plasma/plasmoids/com.github.izll.codexusage/contents/scripts/usage_report.sh' poll",
@@ -254,24 +265,78 @@ Item {
             "  302   301 timeout -k 2 20 /home/u/.nvm/versions/node/v22/bin/codex app-server --listen stdio://",
             "  303   302 node /home/u/.nvm/versions/node/v22/bin/codex app-server --listen stdio://",
             "  304   303 /home/u/.nvm/versions/node/v22/lib/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex app-server --listen stdio://",
-            "  305   300 grep -Eq ... /run/user/1000/codex-usage-widget/.raw.x",
+            "  305   300 grep -E ... /run/user/1000/codex-usage-widget/.raw.x",
+            "  306   300 bash -lc command -v codex",
             "  400   100 codex --version"
         ]
-        eq("own processes only", P.countUserCodexProcesses(ps.join("\n"), false), 0)
-        var user = ps.concat(["  500   499 node /home/u/.nvm/versions/node/v22/bin/codex",
-                              "  501   500 /home/u/.nvm/.../codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"])
-        eq("user codex counts", P.countUserCodexProcesses(user.join("\n"), false), 2)
-        var orphan = ps.concat(["  600     1 /home/u/.nvm/.../bin/codex app-server --listen stdio://"])
-        eq("orphan app-server outside a run", P.countUserCodexProcesses(orphan.join("\n"), false), 1)
-        eq("orphan app-server during a run", P.countUserCodexProcesses(orphan.join("\n"), true), 0)
-        var ide = ["  700   650 /home/u/.vscode/extensions/openai.chatgpt/bin/linux-x86_64/codex app-server --analytics-default-enabled"]
-        eq("IDE app-server counts", P.countUserCodexProcesses(ide.join("\n"), false), 1)
-        eq("empty", P.countUserCodexProcesses("", false), 0)
+        eq("own processes only", P.countUserCodexProcesses(ps.join("\n")), 0)
+        var daemon = [
+            " 1835097    2450 /home/u/.codex/packages/app-server-daemon/releases/0.177.4-x86_64-unknown-linux-musl/bin/codex app-server daemon pid-update-loop",
+            " 1868924 1835097 /home/u/.codex/packages/app-server-daemon/releases/0.177.4-x86_64-unknown-linux-musl/bin/codex app-server --listen unix:// --managed-daemon"
+        ]
+        eq("daemon never counts", P.countUserCodexProcesses(daemon.join("\n")), 0)
+        eq("daemon with own run", P.countUserCodexProcesses(daemon.concat(ps).join("\n")), 0)
+        var user = ps.concat(daemon, ["  500   499 node /home/u/.nvm/versions/node/v22/bin/codex",
+                                      "  501   500 /home/u/.nvm/.../codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"])
+        eq("interactive codex counts", P.countUserCodexProcesses(user.join("\n")), 2)
+        eq("codex exec counts", P.countUserCodexProcesses("  510 1 /usr/local/bin/codex exec fix the tests"), 1)
+        var orphan = ["  600     1 /home/u/.nvm/.../bin/codex app-server --listen stdio://"]
+        eq("orphan app-server", P.countUserCodexProcesses(orphan.join("\n")), 0)
+        var ide = ["  700   650 /home/u/.vscode/extensions/openai.chatgpt/bin/linux-x86_64/codex app-server --analytics-default-enabled",
+                   "  701   650 /home/u/bin/codex app-server --listen ws://127.0.0.1:4500"]
+        eq("IDE and remote app-servers", P.countUserCodexProcesses(ide.join("\n")), 0)
+        eq("empty", P.countUserCodexProcesses(""), 0)
         var mentions = ["  800   799 node -e const C=process.env.CODEX_HOME",
                         "  801   799 kate /home/u/notes/codex-ideas.txt",
                         "  802   799 /usr/bin/python3 /home/u/bin/codex-stats.py"]
-        eq("mentions do not count", P.countUserCodexProcesses(mentions.join("\n"), false), 0)
-        eq("codex.js via node", P.countUserCodexProcesses("  900 1 node /x/lib/node_modules/@openai/codex/bin/codex.js resume", false), 1)
+        eq("mentions do not count", P.countUserCodexProcesses(mentions.join("\n")), 0)
+        eq("codex.js via node", P.countUserCodexProcesses("  900 1 node /x/lib/node_modules/@openai/codex/bin/codex.js resume"), 1)
+    }
+
+    function testChooseUsage() {
+        var live = run([resultLine(liveResult(snapshot(win(10, 300, future5h), win(40, 10080, futureWeek))))])
+        var logs = P.parseSessionLogs(logLine({ primary: { used_percent: 96, window_minutes: 10080, resets_at: futureWeek } },
+                                              null, "2026-12-15T10:00:00Z"), t.now)
+        var logsMs = Date.parse("2026-12-15T10:00:00Z")
+        var timeout = run(["ERROR timeout"])
+        var busy = run(["BUSY"])
+        var rpc = run(['RESULT {"error":{"code":-32603,"message":"backend unavailable"},"id":3}', "ERROR rpc -32603"])
+        var empty = run([resultLine(liveResult(snapshot(null, null)))])
+        var signedout = run(['ACCOUNT {"id":2,"result":{"account":null,"requiresOpenaiAuth":true}}',
+                             'RESULT {"error":{"code":-32600,"message":"codex account authentication required to read rate limits"},"id":3}'])
+
+        var c = P.chooseUsage(live, logs, 0, false)
+        eq("live wins", [c.action, c.usage.source], ["apply", "live"])
+        // A hiccup after a newer live answer keeps the live values
+        c = P.chooseUsage(timeout, logs, logsMs + 60000, true)
+        eq("timeout keeps live", c.action, "keep")
+        eq("busy keeps live", P.chooseUsage(busy, logs, logsMs + 60000, true).action, "keep")
+        eq("rpc keeps live", P.chooseUsage(rpc, logs, logsMs + 60000, true).action, "keep")
+        eq("no windows keeps live", P.chooseUsage(empty, logs, logsMs + 60000, true).action, "keep")
+        eq("hiccup, no logs, keeps", P.chooseUsage(timeout, null, logsMs + 60000, true).action, "keep")
+        // ...unless the logs are newer than the last live answer
+        c = P.chooseUsage(timeout, logs, logsMs - 60000, true)
+        eq("newer logs win", [c.action, c.usage.source], ["apply", "logs"])
+        // Gone for good: the logs, however old
+        c = P.chooseUsage(signedout, logs, logsMs + 60000, true)
+        eq("signed out uses logs", [c.action, c.usage.source], ["apply", "logs"])
+        eq("nocli uses logs", P.chooseUsage(run(["NOCLI"]), logs, logsMs + 60000, true).action, "apply")
+        eq("noruntime uses logs", P.chooseUsage(run(["ERROR noruntime"]), logs, logsMs + 60000, true).action, "apply")
+        eq("signed out, no logs", P.chooseUsage(signedout, null, logsMs, true).action, "error")
+        // Never had a live answer (an old codex): the logs
+        eq("never live uses logs", P.chooseUsage(run(["ERROR noresponse 2"]), logs, 0, false).action, "apply")
+        eq("nothing at all", P.chooseUsage(timeout, null, 0, false).action, "error")
+        eq("for good", [P.liveUnavailableForGood(signedout), P.liveUnavailableForGood(timeout),
+                        P.liveUnavailableForGood(run(["ERROR state x is not mode 700"]))], [true, false, true])
+    }
+
+    function testCachedSamples() {
+        var samples = [{ t: 1, weekly: 99 }]
+        eq("old plus cache drops samples", P.cachedSamples({ weeklyWindowMinutes: 300, samples: samples }), [])
+        eq("old cache without window drops", P.cachedSamples({ samples: samples }), [])
+        eq("old weekly cache keeps", P.cachedSamples({ weeklyWindowMinutes: 10080, samples: samples }), samples)
+        eq("new cache keeps", P.cachedSamples({ layout: 2, weeklyWindowMinutes: 300, samples: samples }), samples)
+        eq("no cache", P.cachedSamples(null), [])
     }
 
     Component.onCompleted: {
@@ -285,6 +350,8 @@ Item {
         testSessionLogs()
         testCache()
         testProcessCheck()
+        testChooseUsage()
+        testCachedSamples()
         console.log("parse_test: " + passed + " passed, " + failed + " failed")
         Qt.exit(failed === 0 ? 0 : 1)
     }

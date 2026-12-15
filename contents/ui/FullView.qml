@@ -274,14 +274,15 @@ Item {
                         font.pixelSize: Kirigami.Theme.smallFont.pixelSize - 1
                         font.capitalization: Font.AllUppercase
                         font.letterSpacing: 1.2; font.bold: true; opacity: 0.55
-                        text: i18n.tr("By Model (Weekly)")
+                        // Only weekly quotas under "(Weekly)"; others show their window per row
+                        text: root.extrasAllWeekly ? i18n.tr("By Model (Weekly)") : i18n.tr("By Model")
                     }
 
                     Repeater {
                         model: root.extraQuotas
                         delegate: ModelRow {
                             required property var modelData
-                            label: modelData.name.replace(/^GPT-[0-9.]+-/, "")
+                            label: root.extraLabel(modelData)
                             percent: root.shown(modelData.percent)
                             barColor: "#10a37f"
                         }

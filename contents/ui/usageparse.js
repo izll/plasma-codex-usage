@@ -111,10 +111,14 @@ function emptyUsage(source) {
     }
 }
 
+// "Usage limit reached": Codex names the reached limit, spend control is on,
+// or a current window is full. ordinaryUsageAllowed false alone is not
+// enough: it can be normal on credit-based plans.
 function finishLimitFlags(u) {
+    var full = function(w) { return w !== null && w !== undefined && w.percent >= 100 }
     u.limitReached = (u.rateLimitReachedType !== null && u.rateLimitReachedType !== undefined && u.rateLimitReachedType !== "")
         || u.spendControlReached === true
-        || u.ordinaryUsageAllowed === false
+        || full(u.weekly) || full(u.secondary)
     return u
 }
 
@@ -227,16 +231,26 @@ function interpretRun(run, nowMs) {
     if (run.nocli) { r.state = "nocli"; return r }
     var res = run.result
     if (res && res.result && typeof res.result === "object") {
+        var u = parseLiveResult(res.result, nowMs)
+        if (!u.weekly) {
+            // An answer without any window is no data this time
+            r.state = "error"
+            r.reason = "nowindows"
+            return r
+        }
         r.state = "ok"
-        r.usage = parseLiveResult(res.result, nowMs)
+        r.usage = u
         if (r.account && r.account.plan && !r.usage.plan) r.usage.plan = r.account.plan
         return r
     }
-    var signedOutMarker = run.errors.indexOf("signedout") >= 0
-    var accountNull = !!(run.account && run.account.result && run.account.result.account === null)
+    // Signed out: the -32600 "authentication required" answer, or account/read
+    // without an account that requires a sign-in. Other errors are temporary.
+    var acc = run.account && run.account.result
+    var accountMissing = !!(acc && acc.account === null && acc.requiresOpenaiAuth === true)
     if (res && res.error) {
         var msg = String(res.error.message || "")
-        if (signedOutMarker || accountNull || /auth/i.test(msg)) {
+        var authRequired = Number(res.error.code) === -32600 && /authentication required/i.test(msg)
+        if (authRequired || accountMissing) {
             r.state = "signedout"
             r.reason = r.account && r.account.type === "apiKey" ? "apikey" : "signedout"
         } else {
@@ -341,18 +355,58 @@ function slotsFromCache(cache, nowMs) {
     return assignSlots(list)
 }
 
+// ── Choosing what to show ──────────────────────────────────────
+
+// The live source is gone for good (not a hiccup): no Codex, not signed in,
+// or no safe place to run it.
+function liveUnavailableForGood(r) {
+    if (!r) return false
+    if (r.state === "nocli" || r.state === "signedout") return true
+    return r.state === "error" && (r.reason === "noruntime" || r.reason.indexOf("state") === 0)
+}
+
+// What to show after one refresh, from the live run r (interpretRun) and the
+// session logs (parseSessionLogs or null):
+//   { action: "apply", usage }  show this usage
+//   { action: "keep" }          keep the shown values, mark them stale
+//   { action: "error" }         nothing to show
+// A temporary live failure keeps the last live values; the logs are used
+// only when the live source is gone for good or their snapshot is newer
+// than the last live answer (lastLiveMs, 0 when there was none).
+function chooseUsage(r, logs, lastLiveMs, hasData) {
+    if (r && r.state === "ok" && r.usage) return { action: "apply", usage: r.usage }
+    var forGood = liveUnavailableForGood(r)
+    var logsNewer = logs !== null && logs !== undefined && logs.snapshotMs > (lastLiveMs || 0)
+    if (logs && (forGood || logsNewer || !(lastLiveMs > 0))) return { action: "apply", usage: logs }
+    if (!forGood && hasData) return { action: "keep", usage: null }
+    return { action: "error", usage: null }
+}
+
+// Trend samples from the cache. Before windows were placed by length (cache
+// without layout 2), a cache whose main window was not the weekly one
+// recorded the 5-hour values as "weekly": those samples are dropped once.
+var CACHE_LAYOUT = 2
+function cachedSamples(cache) {
+    var s = (cache && cache.samples) || []
+    if (cache && (cache.layout >= CACHE_LAYOUT || cache.weeklyWindowMinutes === WEEKLY_MINUTES)) return s
+    return []
+}
+
 // ── Process check ──────────────────────────────────────────────
 
 // Counts the Codex processes in `ps -eo pid=,ppid=,args= | grep -i codex`
-// output that are the user's own, not the widget's. A process counts when it
-// is codex itself (its program is named codex..., or node/bun runs a codex
-// script), not merely a command line that mentions "codex". Not counted:
-// everything started by usage_report.sh or fetch_usage.sh (its codex
-// app-server included, found through the parent chain) and
-// `codex --version`. While this widget's own run is in flight
-// (ownRunActive), any app-server counts as its own as well, in case one lost
-// its parent.
-function countUserCodexProcesses(text, ownRunActive) {
+// output that mean the user is using Codex: the interactive CLI or
+// `codex exec`. A process counts when it is codex itself (its program is
+// named codex..., or node/bun runs a codex script), not merely a command
+// line that mentions "codex". Never counted:
+// - any `codex app-server`: Codex's own background daemon (`app-server
+//   daemon ...`, `--managed-daemon`), servers for IDEs and remote clients
+//   (`--listen ...`), and the widget's own; they run whether or not the
+//   user is working, and counting them made the hide modes flicker;
+// - everything started by the widget's own scripts (usage_report.sh,
+//   fetch_usage.sh), found through the parent chain;
+// - `codex --version` (the widget's version check).
+function countUserCodexProcesses(text) {
     var procs = {}
     var order = []
     var lines = String(text || "").split("\n")
@@ -368,6 +422,7 @@ function countUserCodexProcesses(text, ownRunActive) {
         if (/^codex/i.test(base(argv[0]))) return true
         return /^(node|nodejs|bun)$/.test(base(argv[0])) && /^codex(\.js)?$/i.test(base(argv[1]))
     }
+    function appServer(args) { return /\sapp-server(\s|$)/.test(args) }
     function widgetScript(args) { return /(usage_report|fetch_usage)\.sh/.test(args) }
     function ownChain(pid) {
         for (var depth = 0; depth < 64 && procs[pid]; depth++) {
@@ -379,9 +434,8 @@ function countUserCodexProcesses(text, ownRunActive) {
     var count = 0
     for (var j = 0; j < order.length; j++) {
         var args = procs[order[j]].args
-        if (!isCodex(args) || ownChain(order[j])) continue
+        if (!isCodex(args) || appServer(args) || ownChain(order[j])) continue
         if (/\s--version\b/.test(args)) continue
-        if (ownRunActive && /\bapp-server\b/.test(args)) continue
         count++
     }
     return count

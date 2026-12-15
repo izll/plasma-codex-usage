@@ -55,12 +55,16 @@ PlasmoidItem {
     property string usageSource: ""
     // The last live run: ok | nocli | signedout | error | busy ("" before the first)
     property string liveState: ""
-    property string liveReason: ""
     property bool usageRunInFlight: false
-    property double usageRunEndedAt: 0
     // The session logs are read after every live run, for the token stats
-    // and as the fallback; this run's live usage, if any, waits for them.
-    property var pendingLiveUsage: null
+    // and as the fallback; this run's result (usageparse.interpretRun)
+    // waits for them.
+    property var pendingRun: null
+    // When the last live answer arrived (ms; kept in the cache). Session
+    // logs older than this never replace live values after a hiccup.
+    property double lastLiveSuccessMs: 0
+    // The last live run failed for now: the values shown are kept, as stale
+    property bool liveFailing: false
     readonly property bool showFallbackNotice: root.usageSource === "logs"
         && root.liveState !== "" && root.liveState !== "ok" && root.errorMsg === ""
     readonly property string fallbackNotice: (root.liveState === "signedout"
@@ -136,6 +140,15 @@ PlasmoidItem {
     function windowLabel(minutes) {
         return UsageParse.windowLabel(minutes)
     }
+    // An extra quota's row label; its window length when that is not weekly
+    function extraLabel(q) {
+        var name = q.name.replace(/^GPT-[0-9.]+-/, "")
+        return q.windowMin > 0 && q.windowMin !== UsageParse.WEEKLY_MINUTES
+            ? name + " (" + root.windowTitle(q.windowMin, "") + ")" : name
+    }
+    readonly property bool extrasAllWeekly: root.extraQuotas.every(function(q) {
+        return q.windowMin === UsageParse.WEEKLY_MINUTES
+    })
 
     // ── Background ──
     readonly property bool isOnPanel: Plasmoid.location === PlasmaCore.Types.TopEdge
@@ -211,7 +224,9 @@ PlasmoidItem {
         root.totalReasoningTokens = cache.totalReasoning || 0
         root.lastInputTokens = cache.lastInput || 0
         root.lastOutputTokens = cache.lastOutput || 0
-        var cachedSamples = cache.samples || []
+        // 1.4.0 recorded a Plus plan's 5-hour values as weekly: dropped once
+        var cachedSamples = UsageParse.cachedSamples(cache)
+        root.lastLiveSuccessMs = cache.liveAt || 0
         var mergedS = cachedSamples.concat(root.usageSamples)
         mergedS.sort(function(a, b) { return a.t - b.t })
         var dedupS = []
@@ -291,6 +306,8 @@ PlasmoidItem {
             resetCredits: root.resetCreditsAvailable,
             limitReached: root.limitReached,
             source: root.usageSource,
+            liveAt: root.lastLiveSuccessMs,
+            layout: UsageParse.CACHE_LAYOUT,
             totalInput: root.totalInputTokens,
             totalOutput: root.totalOutputTokens,
             totalCached: root.totalCachedTokens,
@@ -327,7 +344,7 @@ PlasmoidItem {
         repeat: true
         onTriggered: {
             if (root.lastSuccessTime > 0) {
-                root.isStale = (Date.now() - root.lastSuccessTime) > root.staleThresholdMs
+                root.isStale = root.liveFailing || (Date.now() - root.lastSuccessTime) > root.staleThresholdMs
             }
         }
     }
@@ -371,9 +388,10 @@ PlasmoidItem {
     // Process checker (visibility feature)
     // ────────────────────────────────────────────────
     // Polled while the visibility setting needs it, as one persistent source.
-    // The widget's own codex app-server (usage_report.sh) must not count as
-    // "Codex running": usageparse.js drops every process under the widget's
-    // scripts, and any app-server while this widget's run is in flight.
+    // Only the interactive CLI or `codex exec` counts as "Codex running":
+    // usageparse.js never counts an app-server (Codex's own daemon, IDE and
+    // remote servers, the widget's own) nor anything under the widget's
+    // scripts, so the hide modes do not flicker.
     Plasma5Support.DataSource {
         id: processChecker
         engine: "executable"
@@ -383,10 +401,9 @@ PlasmoidItem {
 
         onNewData: function(sourceName, data) {
             var stdout = data["stdout"] || ""
-            var ownRun = root.usageRunInFlight || (Date.now() - root.usageRunEndedAt) < 5000
 
             var wasRunning = root.codexRunning
-            root.codexRunning = UsageParse.countUserCodexProcesses(stdout, ownRun) > 0
+            root.codexRunning = UsageParse.countUserCodexProcesses(stdout) > 0
 
             var vis = Plasmoid.configuration.processVisibility || "always"
             if (vis === "fully_hidden") {
@@ -572,7 +589,6 @@ PlasmoidItem {
         onNewData: function(sourceName, data) {
             disconnectSource(sourceName)
             root.usageRunInFlight = false
-            root.usageRunEndedAt = Date.now()
             usageRunWatchdog.stop()
             root.handleUsageRun(data["stdout"] || "")
         }
@@ -589,8 +605,7 @@ PlasmoidItem {
             console.log("Codex Usage: usage run did not report back, allowing a new one")
             usageRunner.connectedSources = []
             root.usageRunInFlight = false
-            root.usageRunEndedAt = Date.now()
-            root.pendingLiveUsage = null
+            root.pendingRun = { state: "error", reason: "watchdog", usage: null, account: null, version: "" }
             logsReader.connectSource(root.logsCmd)
         }
     }
@@ -600,15 +615,16 @@ PlasmoidItem {
         var run = UsageParse.parseRunnerOutput(stdout)
         var r = UsageParse.interpretRun(run, Date.now())
         root.liveState = r.state
-        root.liveReason = r.reason
-        root.pendingLiveUsage = r.state === "ok" ? r.usage : null
+        root.pendingRun = r
 
         if (r.version !== "" && r.version !== root.codexVersion) root.codexVersion = r.version
-        if (r.account) {
+        if (r.state === "signedout") {
+            // Also an API-key sign-in: no ChatGPT account, no plan
+            root.accountEmail = ""
+            root.planName = ""
+        } else if (r.account) {
             root.accountEmail = r.account.email
             if (r.account.plan !== "") root.planName = r.account.plan
-        } else if (r.state === "signedout") {
-            root.accountEmail = ""
         }
 
         if (r.state === "ok") {
@@ -638,8 +654,8 @@ PlasmoidItem {
         root.isLoading = false
         var now = Date.now()
         var logs = UsageParse.parseSessionLogs(stdout, now)
-        var live = root.pendingLiveUsage
-        root.pendingLiveUsage = null
+        var run = root.pendingRun
+        root.pendingRun = null
 
         if (logs && logs.tokens) {
             root.totalInputTokens = logs.tokens.totalInput
@@ -652,13 +668,34 @@ PlasmoidItem {
             if (logs.snapshotMs > 0) root.snapshotAt = new Date(logs.snapshotMs)
         }
 
-        var usage = live || logs
-        if (!usage) {
-            root.errorMsg = root.liveState === "signedout" ? i18n.tr("Codex is not signed in") : i18n.tr("No session logs found")
-            console.log("Codex Usage: No usage data (live: " + root.liveState + ", no session logs)")
-            return
+        // A hiccup keeps the last live values (stale); see usageparse.chooseUsage
+        var c = UsageParse.chooseUsage(run, logs, root.lastLiveSuccessMs, root.lastSuccessTime > 0)
+        if (c.action === "apply") {
+            if (c.usage.source === "live") root.lastLiveSuccessMs = now
+            applyUsage(c.usage)
+        } else if (c.action === "keep") {
+            root.liveFailing = true
+            root.isStale = true
+            console.log("Codex Usage: keeping the last live values (" + (run ? run.state + (run.reason ? ", " + run.reason : "") : "?") + ")")
+        } else {
+            root.errorMsg = root.liveState === "signedout" ? i18n.tr("Codex is not signed in")
+                : root.liveState === "nocli" ? i18n.tr("No session logs found")
+                : i18n.tr("Live usage unavailable")
+            console.log("Codex Usage: No usage data (live: " + root.liveState + ", no usable session logs)")
         }
-        applyUsage(usage)
+    }
+
+    // Sets the alert state to the current level without a notification: a
+    // switch between live and session-log values is no change in usage.
+    function syncAlerts() {
+        var thresholds = [50, 80, 95]
+        var level = 0
+        for (var i = 0; i < thresholds.length; i++) {
+            if (root.weeklyUsagePercent >= thresholds[i]) level = thresholds[i]
+        }
+        var updated = root.alertedThresholds
+        updated["weekly"] = level
+        root.alertedThresholds = updated
     }
 
     // Shows one usage in the common shape of usageparse.js
@@ -673,9 +710,14 @@ PlasmoidItem {
     }
 
     function applyUsage(u) {
+        // Notifications only for a change within one source (or a window
+        // whose reset time passed, see expireWindows); "" is the cache of
+        // 1.4.0, which only knew the session logs
+        var switched = root.usageSource !== "" && root.usageSource !== u.source
         applyWindows(u.weekly, u.secondary)
         root.extraQuotas = u.extras
-        if (u.plan !== "") root.planName = u.plan
+        // An old log's plan is not the plan of a signed-out account
+        if (u.plan !== "" && !(u.source === "logs" && root.liveState === "signedout")) root.planName = u.plan
         root.credits = u.credits
         root.resetCreditsAvailable = u.resetCreditsAvailable
         root.limitReached = u.limitReached
@@ -684,18 +726,27 @@ PlasmoidItem {
         root.lastUpdate = Qt.formatTime(new Date(), "hh:mm:ss")
         root.lastSuccessTime = Date.now()
         root.isStale = false
+        root.liveFailing = false
         root.errorMsg = ""
 
-        // Trend history
-        var samples = root.usageSamples.slice()
+        // Trend history: live values, or the session logs where there never
+        // was a live answer (an older Codex); fallback values are not "now"
         var nowTs = Date.now()
-        if (samples.length === 0 || nowTs - samples[samples.length - 1].t >= 900000) {
-            samples.push({ t: nowTs, weekly: root.weeklyUsagePercent })
+        if (u.source === "live" || root.lastLiveSuccessMs === 0) {
+            var samples = root.usageSamples.slice()
+            if (samples.length === 0 || nowTs - samples[samples.length - 1].t >= 900000) {
+                samples.push({ t: nowTs, weekly: root.weeklyUsagePercent })
+            }
+            root.usageSamples = samples.filter(function(s) { return nowTs - s.t < 604800000 })
         }
-        root.usageSamples = samples.filter(function(s) { return nowTs - s.t < 604800000 })
 
         root.nowTick = Date.now()
-        checkAlerts()
+        if (switched) {
+            console.log("Codex Usage: source changed to " + u.source + ", no notifications for the switch")
+            syncAlerts()
+        } else {
+            checkAlerts()
+        }
         if (root.cacheLoaded) saveCache()
 
         console.log("Codex Usage: Data loaded (" + u.source + ") - " + root.weeklyLabel + ":", root.weeklyUsagePercent,
@@ -1108,7 +1159,7 @@ PlasmoidItem {
                     model: root.extraQuotas
                     delegate: ModelRow {
                         required property var modelData
-                        label: modelData.name.replace(/^GPT-[0-9.]+-/, "")
+                        label: root.extraLabel(modelData)
                         percent: root.shown(modelData.percent)
                         barColor: "#10a37f"
                     }
