@@ -14,6 +14,10 @@
 # user's free limit reset; account/logout, account/login/*, config writes,
 # thread/* ...), and never pass options such as --startup-sign-out.
 #
+# Order: runtime folder, Codex home, private state folder, lock, shared
+# report (a fresh one is printed without looking for codex at all), codex
+# lookup (kept for a while), then the app-server.
+#
 # The account is Codex's own: CODEX_HOME if set, else the widget's older
 # CODEX_CONFIG_DIR, else ~/.codex. Several widgets on one account share one
 # run per interval: the report is kept in
@@ -37,16 +41,19 @@
 #   STATUS <exit> <cached 0|1> <age_s>
 #
 # Test hooks: CODEX_USAGE_CLI (path of codex), CODEX_USAGE_TTL,
-# CODEX_USAGE_TIMEOUT (seconds, default 20), CODEX_USAGE_HOME_LOOKUP=0 (skip
-# the nvm, ~/.local/bin and login-shell lookup).
+# CODEX_USAGE_TIMEOUT (seconds, default 20), CODEX_USAGE_CLI_TTL (seconds the
+# codex lookup is kept, default 300), CODEX_USAGE_HOME_LOOKUP=0 (skip the nvm,
+# ~/.local/bin and login-shell lookup).
 
 MODE=${1:-poll}
 TTL=${CODEX_USAGE_TTL:-60}
 TIMEOUT=${CODEX_USAGE_TIMEOUT:-20}
+CLI_TTL=${CODEX_USAGE_CLI_TTL:-300}
 umask 077
 
 case "$TTL" in '' | *[!0-9]*) TTL=60 ;; esac
 case "$TIMEOUT" in '' | *[!0-9]*) TIMEOUT=20 ;; esac
+case "$CLI_TTL" in '' | *[!0-9]*) CLI_TTL=300 ;; esac
 [ "$MODE" = "force" ] && TTL=0
 
 # --- Runtime folder -----------------------------------------------------------
@@ -58,41 +65,6 @@ if [ -z "$XDG_RUNTIME_DIR" ] || [ ! -d "$XDG_RUNTIME_DIR" ]; then
 fi
 RUNTIME=$XDG_RUNTIME_DIR
 STATE="$RUNTIME/codex-usage-widget"
-
-# --- Codex CLI ----------------------------------------------------------------
-# plasmashell's PATH often lacks npm's global bin (nvm, ~/.local/bin), so look
-# in the usual install places and finally ask a login shell.
-newest() { # newest of the given glob matches, by version-sorted path
-    for p in "$@"; do [ -x "$p" ] && printf '%s\n' "$p"; done | sort -V | tail -n 1
-}
-find_codex() {
-    if [ -n "$CODEX_USAGE_CLI" ]; then
-        [ -x "$CODEX_USAGE_CLI" ] && printf '%s\n' "$CODEX_USAGE_CLI"
-        return
-    fi
-    c=$(command -v codex 2>/dev/null)
-    case "$c" in /*) [ -x "$c" ] && { printf '%s\n' "$c"; return; } ;; esac
-    [ "$CODEX_USAGE_HOME_LOOKUP" = "0" ] && return
-    for root in "${NVM_DIR:-$HOME/.nvm}" "$HOME/.nvm" "${XDG_CONFIG_HOME:-$HOME/.config}/nvm"; do
-        c=$(newest "$root"/versions/node/*/bin/codex)
-        [ -n "$c" ] && { printf '%s\n' "$c"; return; }
-    done
-    for c in "$HOME/.local/bin/codex" "$HOME/.npm-global/bin/codex" "$HOME/.volta/bin/codex" \
-             "$HOME/.bun/bin/codex" /usr/local/bin/codex; do
-        if [ -x "$c" ]; then printf '%s\n' "$c"; return; fi
-    done
-    # A login profile may print other things too: keep the first executable
-    ( cd "$RUNTIME" && exec timeout -k 2 10 bash -lc 'command -v codex' ) 2>/dev/null </dev/null \
-        | while IFS= read -r c; do
-            case "$c" in /*) if [ -x "$c" ]; then printf '%s\n' "$c"; break; fi ;; esac
-        done
-}
-
-CODEX=$(find_codex)
-if [ -z "$CODEX" ]; then
-    echo "NOCLI"
-    exit 0
-fi
 
 # --- Codex home ---------------------------------------------------------------
 # Codex reads CODEX_HOME (CODEX_CONFIG_DIR is not a Codex variable; earlier
@@ -132,10 +104,11 @@ hash_of() {
 KEY=$(printf '%s\n' "$HOME_DIR" | hash_of)
 CACHE="$STATE/$KEY.report"
 
-# One run at a time per Codex home; the others wait for its report.
+# One run at a time per Codex home; the others wait for its report (a run
+# takes at most the lookup's 10 s plus TIMEOUT and the kill grace).
 exec 9>"$STATE/$KEY.lock"
 if command -v flock >/dev/null 2>&1; then
-    if ! flock -w $((TIMEOUT + 10)) 9; then
+    if ! flock -w $((TIMEOUT + 20)) 9; then
         echo "BUSY"
         exit 0
     fi
@@ -145,6 +118,11 @@ age_of() {
     m=$(stat -c %Y "$1" 2>/dev/null) || return 1
     echo $(( $(date +%s) - m ))
 }
+
+# Temp files of a run that was killed (SIGKILL skips the EXIT trap). A live
+# run is never older than a minute, so five minutes is safe for every key.
+find "$STATE" -maxdepth 1 -type f \( -name '.raw.*' -o -name '.err.*' -o -name '.report.*' \
+    -o -name '.done.*' -o -name '.cli.*' \) -mmin +5 -exec rm -f {} + 2>/dev/null
 
 CACHED=0
 AGE=0
@@ -158,6 +136,66 @@ fi
 if [ "$CACHED" -eq 1 ]; then
     cat "$CACHE"
     echo "STATUS 0 1 $AGE"
+    exit 0
+fi
+
+# --- Codex CLI ----------------------------------------------------------------
+# plasmashell's PATH often lacks npm's global bin (nvm, ~/.local/bin), so look
+# in the usual install places and finally ask a login shell.
+newest() { # newest of the given glob matches, by version-sorted path
+    for p in "$@"; do [ -x "$p" ] && printf '%s\n' "$p"; done | sort -V | tail -n 1
+}
+find_codex() {
+    if [ -n "$CODEX_USAGE_CLI" ]; then
+        [ -x "$CODEX_USAGE_CLI" ] && printf '%s\n' "$CODEX_USAGE_CLI"
+        return
+    fi
+    c=$(command -v codex 2>/dev/null)
+    case "$c" in /*) [ -x "$c" ] && { printf '%s\n' "$c"; return; } ;; esac
+    [ "$CODEX_USAGE_HOME_LOOKUP" = "0" ] && return
+    for root in "${NVM_DIR:-$HOME/.nvm}" "$HOME/.nvm" "${XDG_CONFIG_HOME:-$HOME/.config}/nvm"; do
+        c=$(newest "$root"/versions/node/*/bin/codex)
+        [ -n "$c" ] && { printf '%s\n' "$c"; return; }
+    done
+    for c in "$HOME/.local/bin/codex" "$HOME/.npm-global/bin/codex" "$HOME/.volta/bin/codex" \
+             "$HOME/.bun/bin/codex" /usr/local/bin/codex; do
+        if [ -x "$c" ]; then printf '%s\n' "$c"; return; fi
+    done
+    # A login profile may print other things too: keep the first executable
+    ( cd "$RUNTIME" && exec timeout -k 2 10 bash -lc 'command -v codex' ) 2>/dev/null </dev/null \
+        | while IFS= read -r c; do
+            case "$c" in /*) if [ -x "$c" ]; then printf '%s\n' "$c"; break; fi ;; esac
+        done
+}
+
+# The lookup result is kept for CODEX_USAGE_CLI_TTL seconds (default 300) in
+# the state folder, so a missing or hard-to-find codex does not start a login
+# shell on every poll. Refresh (force) looks again if none was found.
+CLI_FILE="$STATE/cli"
+CODEX=""
+LOOK=1
+if [ -n "$CODEX_USAGE_CLI" ]; then
+    CODEX=$(find_codex)
+    LOOK=0
+else
+    CLI_AGE=$(age_of "$CLI_FILE") || CLI_AGE=""
+    if [ -n "$CLI_AGE" ] && [ "$CLI_AGE" -ge 0 ] && [ "$CLI_AGE" -lt "$CLI_TTL" ]; then
+        KNOWN=$(head -n 1 "$CLI_FILE" 2>/dev/null)
+        case "$KNOWN" in
+            /*) if [ -x "$KNOWN" ]; then CODEX=$KNOWN; LOOK=0; fi ;;  # gone: look again
+            none) [ "$MODE" = "force" ] || LOOK=0 ;;
+        esac
+    fi
+    if [ "$LOOK" -eq 1 ]; then
+        CODEX=$(find_codex)
+        if CLI_TMP=$(mktemp "$STATE/.cli.XXXXXX"); then
+            printf '%s\n' "${CODEX:-none}" >"$CLI_TMP" && mv -f "$CLI_TMP" "$CLI_FILE"
+            rm -f "$CLI_TMP"
+        fi
+    fi
+fi
+if [ -z "$CODEX" ]; then
+    echo "NOCLI"
     exit 0
 fi
 
@@ -182,22 +220,25 @@ MSG_ACCOUNT='{"jsonrpc":"2.0","id":2,"method":"account/read","params":{"refreshT
 MSG_LIMITS='{"jsonrpc":"2.0","id":3,"method":"account/rateLimits/read","params":{"excludeResetCreditDetails":true}}'
 
 send() {
-    m=$(printf '%s' "$1" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
-    case "$m" in
-        initialize | initialized | account/read | account/rateLimits/read)
+    case "$1" in
+        "$MSG_INIT" | "$MSG_INITIALIZED" | "$MSG_ACCOUNT" | "$MSG_LIMITS")
             printf '%s\n' "$1" ;;
         *)
-            echo "usage_report.sh: refusing to send method '$m'" >&2
+            echo "usage_report.sh: refusing a message that is not one of the four read-only ones" >&2
             return 1 ;;
     esac
 }
 
-# A response (not a notification or a server request) with this id
-response_re() {
-    printf '%s' "^\\{(\"jsonrpc\":\"2.0\",)?\"id\":$1,\"(result|error)\"|,\"id\":$1\\}\$"
+# The response with this id: a line with "id": <id> (any key order or
+# spacing) and a "result" or "error" key, but no "method" key, which only
+# notifications and server requests have. None of the three answers this
+# script reads contains a "method" key.
+responses() {
+    grep -E "\"id\"[[:space:]]*:[[:space:]]*$1[[:space:]]*[,}]" "$RAW" 2>/dev/null \
+        | grep -E '"(result|error)"[[:space:]]*:' | grep -Ev '"method"[[:space:]]*:'
 }
-answered() { grep -Eq "$(response_re "$1")" "$RAW" 2>/dev/null; }
-response() { grep -E "$(response_re "$1")" "$RAW" 2>/dev/null | head -n 1; }
+answered() { [ -n "$(responses "$1" | head -n 1)" ]; }
+response() { responses "$1" | head -n 1; }
 
 # Ticks of 0.1 s, shared by both waits: the whole talk fits into TIMEOUT.
 # A server that has already ended (DONE holds its exit status) answers no
@@ -258,20 +299,22 @@ if [ -z "$LIMITS_LINE" ]; then
 fi
 
 {
-    VERSION=$(printf '%s' "$INIT_LINE" | sed -n 's/.*"userAgent":"[^"\/]*\/\([0-9][0-9.]*\).*/\1/p' | head -n 1)
+    VERSION=$(printf '%s' "$INIT_LINE" | sed -n 's/.*"userAgent"[[:space:]]*:[[:space:]]*"[^"\/]*\/\([0-9][0-9.]*\).*/\1/p' | head -n 1)
     [ -n "$VERSION" ] && echo "VERSION $VERSION"
     [ -n "$ACCOUNT_LINE" ] && printf 'ACCOUNT %s\n' "$ACCOUNT_LINE"
     printf 'RESULT %s\n' "$LIMITS_LINE"
-    case "$LIMITS_LINE" in
-        *'"error":'*)
-            if printf '%s' "$LIMITS_LINE" | grep -qi 'auth' \
-                || printf '%s' "$ACCOUNT_LINE" | grep -q '"account":null'; then
-                echo "ERROR signedout"
-            else
-                CODE=$(printf '%s' "$LIMITS_LINE" | sed -n 's/.*"code":\(-\{0,1\}[0-9]*\).*/\1/p' | head -n 1)
-                echo "ERROR rpc ${CODE:-0}"
-            fi ;;
-    esac
+    # Signed out: the -32600 "authentication required" answer, or account/read
+    # with no account that requires a sign-in. Any other error is temporary.
+    if printf '%s' "$LIMITS_LINE" | grep -Eq '"error"[[:space:]]*:'; then
+        CODE=$(printf '%s' "$LIMITS_LINE" | sed -n 's/.*"code"[[:space:]]*:[[:space:]]*\(-\{0,1\}[0-9]*\).*/\1/p' | head -n 1)
+        if { [ "$CODE" = "-32600" ] && printf '%s' "$LIMITS_LINE" | grep -qi 'authentication required'; } \
+            || { printf '%s' "$ACCOUNT_LINE" | grep -Eq '"account"[[:space:]]*:[[:space:]]*null' \
+                 && printf '%s' "$ACCOUNT_LINE" | grep -Eq '"requiresOpenaiAuth"[[:space:]]*:[[:space:]]*true'; }; then
+            echo "ERROR signedout"
+        else
+            echo "ERROR rpc ${CODE:-0}"
+        fi
+    fi
 } >"$TMP"
 mv -f "$TMP" "$CACHE"
 

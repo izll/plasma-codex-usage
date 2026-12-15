@@ -31,8 +31,10 @@ leftovers() { ls -A "$STATE" 2>/dev/null | grep -c '^\.' ; }
 # EXEC=exec makes a background subshell become the runner, so its $! is the
 # runner's own pid.
 runner() {
+    if [ "${CLI+set}" = set ]; then cli=$CLI; else cli=$FAKE; fi
     $EXEC env -i PATH=/usr/bin:/bin HOME="$WORK/home" ${NORUNTIME:-XDG_RUNTIME_DIR="$WORK/run"} \
-        CODEX_USAGE_CLI="${CLI-$FAKE}" CODEX_USAGE_HOME_LOOKUP=0 FAKE_LOG="$WORK/log" \
+        ${cli:+CODEX_USAGE_CLI="$cli"} CODEX_USAGE_HOME_LOOKUP="${LOOKUP:-0}" \
+        CODEX_USAGE_CLI_TTL="${CLITTL:-300}" FAKE_LOG="$WORK/log" \
         FAKE_MODE="${MODE:-ok}" CODEX_USAGE_TTL="${TTL:-60}" CODEX_USAGE_TIMEOUT="${TMO:-20}" \
         ${CHOME:+CODEX_HOME="$CHOME"} ${CCFG:+CODEX_CONFIG_DIR="$CCFG"} sh "$SCRIPT" "$@"
 }
@@ -196,15 +198,91 @@ check "only allowed methods" sh -c "! grep '^method' \"\$1\" | grep -vqxE 'metho
 # ...the script's messages carry no other method...
 check "script messages" sh -c "! grep '^MSG_' \"\$1\" | grep -o '\"method\":\"[^\"]*\"' | grep -vqxE '\"method\":\"(initialize|initialized|account/read|account/rateLimits/read)\"'" _ "$SCRIPT"
 check "four messages" [ "$(grep -c '^MSG_' "$SCRIPT")" = "4" ]
-# ...and its send() refuses anything else
-sed -n '/^send() {/,/^}/p' "$SCRIPT" >"$WORK/send.sh"
-for m in account/rateLimitResetCredit/consume account/logout account/login/start config/value/write thread/start ""; do
-    OUT=$(sh -c '. "$1"; send "$2"' _ "$WORK/send.sh" "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"$m\"}" 2>/dev/null)
-    RC=$?
-    check "send refuses '$m'" [ "$RC" -ne 0 ] && [ -z "$OUT" ]
+# ...and its send() passes exactly the four messages and nothing else, not
+# even a mutating method with a read-only one nested inside it
+{ echo 'WIDGET_VERSION=1.0'; grep '^MSG_' "$SCRIPT"; sed -n '/^send() {/,/^}/p' "$SCRIPT"; } >"$WORK/send.sh"
+sends() { sh -c '. "$1"; send "$2"' _ "$WORK/send.sh" "$1" 2>/dev/null; }
+for v in MSG_INIT MSG_INITIALIZED MSG_ACCOUNT MSG_LIMITS; do
+    MSG=$(sh -c '. "$1"; eval "printf %s \"\$$2\""' _ "$WORK/send.sh" "$v")
+    OUT=$(sends "$MSG")
+    check "send passes $v" [ "$OUT" = "$MSG" ]
 done
-OUT=$(sh -c '. "$1"; send "$2"' _ "$WORK/send.sh" '{"jsonrpc":"2.0","id":3,"method":"account/rateLimits/read","params":null}')
-check "send passes a read" [ "$OUT" = '{"jsonrpc":"2.0","id":3,"method":"account/rateLimits/read","params":null}' ]
+for MSG in \
+    '{"jsonrpc":"2.0","id":9,"method":"account/rateLimitResetCredit/consume","params":{"x":{"method":"account/read"}}}' \
+    '{"jsonrpc":"2.0","id":9,"method":"account/rateLimitResetCredit/consume"}' \
+    '{"jsonrpc":"2.0","id":9,"method":"account/logout"}' \
+    '{"jsonrpc":"2.0","id":9,"method":"account/login/start"}' \
+    '{"jsonrpc":"2.0","id":3,"method":"account/rateLimits/read","params":null}' \
+    '{"jsonrpc":"2.0","id":2,"method":"account/read","params":{"refreshToken":true}}' \
+    ''; do
+    OUT=$(sends "$MSG")
+    RC=$?
+    check "send refuses $MSG" [ "$RC" -ne 0 ] && [ -z "$OUT" ]
+done
+
+# 17. Key order and spacing do not matter; a notification carrying "id":3
+# and "result" is not the answer
+reset_state
+OUT=$(MODE=reordered runner poll)
+check "reordered version" [ "$(line VERSION)" = "VERSION 9.9.9" ]
+check "reordered account" has '^ACCOUNT {"result": {"requiresOpenaiAuth": true'
+check "reordered result" has '^RESULT { "result": {"ordinaryUsageAllowed":true'
+check "reordered no decoy" hasnt 'decoy'
+check "reordered no error" hasnt '^ERROR'
+
+# 18. Only the authentication-required answer means signed out
+reset_state
+OUT=$(MODE=authother runner poll)
+check "auth mention is temporary" [ "$(line ERROR)" = "ERROR rpc -32603" ]
+
+# 19. A fresh shared report is printed without looking for codex at all
+reset_state
+runner poll >/dev/null
+OUT=$(CLI="$WORK/nonexistent" runner poll)
+check "cache before lookup" has '^RESULT {"id":3'
+check "cache before lookup status" has '^STATUS 0 1 '
+
+# 20. The codex lookup is kept: found, and not found
+reset_state
+mkdir -p "$WORK/home/.local/bin" "$WORK/alt"
+cp "$FAKE" "$WORK/home/.local/bin/codex"
+OUT=$(CLI= LOOKUP=1 runner force)
+check "lookup found" has '^RESULT {"id":3'
+check "lookup kept" [ "$(cat "$STATE/cli")" = "$WORK/home/.local/bin/codex" ]
+check "lookup file mode" [ "$(stat -c %a "$STATE/cli")" = "600" ]
+cp "$FAKE" "$WORK/alt/codex"
+printf '%s\n' "$WORK/alt/codex" >"$STATE/cli"
+rm -f "$WORK/home/.local/bin/codex"
+OUT=$(CLI= LOOKUP=1 runner force)
+check "kept path used" has '^RESULT {"id":3'
+rm -f "$WORK/alt/codex"
+OUT=$(CLI= LOOKUP=0 runner force)
+check "kept path gone, looks again" [ "$OUT" = "NOCLI" ]
+check "not found kept" [ "$(cat "$STATE/cli")" = "none" ]
+cp "$FAKE" "$WORK/home/.local/bin/codex"
+rm -f "$STATE"/*.report
+OUT=$(CLI= LOOKUP=1 runner poll)
+check "not found stays within its TTL" [ "$OUT" = "NOCLI" ]
+OUT=$(CLI= LOOKUP=1 runner force)
+check "force looks again" has '^RESULT {"id":3'
+printf 'none\n' >"$STATE/cli"
+rm -f "$STATE"/*.report
+OUT=$(CLI= LOOKUP=1 CLITTL=0 runner poll)
+check "lookup TTL expires" has '^RESULT {"id":3'
+rm -f "$WORK/home/.local/bin/codex"
+
+# 21. Temp files of a killed run are removed after five minutes, fresh ones stay
+reset_state
+runner poll >/dev/null
+for n in raw err report done cli; do
+    : >"$STATE/.$n.OLD123"
+    touch -d '10 minutes ago' "$STATE/.$n.OLD123"
+done
+: >"$STATE/.raw.NEW123"
+OUT=$(runner force)
+check "old temp files removed" [ "$(ls -A "$STATE" | grep -c 'OLD123')" = "0" ]
+check "fresh temp file kept" [ -e "$STATE/.raw.NEW123" ]
+check "report kept" [ "$(reports)" = "1" ]
 
 echo "runner_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
