@@ -138,6 +138,31 @@ Item {
                         horizontalAlignment: Text.AlignRight
                     }
                 }
+
+                RowLayout {
+                    visible: root.credits !== null && (root.credits.unlimited || root.credits.hasCredits)
+                    Layout.fillWidth: true
+                    PlasmaComponents.Label { text: i18n.tr("Credits"); opacity: 0.65 }
+                    Item { Layout.fillWidth: true }
+                    PlasmaComponents.Label {
+                        text: root.credits === null ? "" : (root.credits.unlimited ? i18n.tr("Unlimited") : root.credits.balance)
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignRight
+                    }
+                }
+
+                RowLayout {
+                    visible: root.resetCreditsAvailable > 0
+                    Layout.fillWidth: true
+                    PlasmaComponents.Label { text: i18n.tr("Free resets"); opacity: 0.65 }
+                    Item { Layout.fillWidth: true }
+                    PlasmaComponents.Label {
+                        text: String(root.resetCreditsAvailable)
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignRight
+                    }
+                }
             }
         }
     }
@@ -176,7 +201,7 @@ Item {
                     }
                     PlasmaComponents.Label {
                         Layout.alignment: Qt.AlignHCenter
-                        text: i18n.tr("Weekly")
+                        text: root.weeklyLabel
                         font.bold: true; font.pixelSize: Kirigami.Theme.smallFont.pixelSize
                     }
                     PlasmaComponents.Label {
@@ -215,7 +240,7 @@ Item {
                     }
                     PlasmaComponents.Label {
                         Layout.alignment: Qt.AlignHCenter
-                        text: i18n.tr("Secondary")
+                        text: root.secondaryLabel
                         font.bold: true; font.pixelSize: Kirigami.Theme.smallFont.pixelSize
                     }
                     PlasmaComponents.Label {
@@ -257,7 +282,7 @@ Item {
                         delegate: ModelRow {
                             required property var modelData
                             label: modelData.name.replace(/^GPT-[0-9.]+-/, "")
-                            percent: root.shown(modelData.secondaryPct >= 0 ? modelData.secondaryPct : Math.max(modelData.primaryPct, 0))
+                            percent: root.shown(modelData.percent)
                             barColor: "#10a37f"
                         }
                     }
@@ -640,6 +665,45 @@ Item {
                         anchors.fill: parent
                         anchors.margins: Kirigami.Units.largeSpacing
                         text: "⚠ " + i18n.tr("Data may be stale")
+                        color: Kirigami.Theme.neutralTextColor
+                        font.pixelSize: Kirigami.Theme.smallFont.pixelSize
+                        wrapMode: Text.WordWrap
+                    }
+                }
+
+                // Codex reports a reached limit (or spend control)
+                Rectangle {
+                    visible: root.limitReached
+                    Layout.fillWidth: true
+                    radius: Kirigami.Units.cornerRadius
+                    color: Qt.alpha(Kirigami.Theme.negativeTextColor, 0.12)
+                    implicitHeight: limitReachedLabel.implicitHeight + Kirigami.Units.largeSpacing * 2
+
+                    PlasmaComponents.Label {
+                        id: limitReachedLabel
+                        anchors.fill: parent
+                        anchors.margins: Kirigami.Units.largeSpacing
+                        text: "⚠ " + i18n.tr("Usage limit reached")
+                        color: Kirigami.Theme.negativeTextColor
+                        font.pixelSize: Kirigami.Theme.smallFont.pixelSize
+                        font.bold: true
+                        wrapMode: Text.WordWrap
+                    }
+                }
+
+                // No live usage: the limits come from the session logs
+                Rectangle {
+                    visible: root.showFallbackNotice
+                    Layout.fillWidth: true
+                    radius: Kirigami.Units.cornerRadius
+                    color: Qt.alpha(Kirigami.Theme.neutralTextColor, 0.12)
+                    implicitHeight: fallbackLabel.implicitHeight + Kirigami.Units.largeSpacing * 2
+
+                    PlasmaComponents.Label {
+                        id: fallbackLabel
+                        anchors.fill: parent
+                        anchors.margins: Kirigami.Units.largeSpacing
+                        text: root.fallbackNotice
                         color: Kirigami.Theme.neutralTextColor
                         font.pixelSize: Kirigami.Theme.smallFont.pixelSize
                         wrapMode: Text.WordWrap

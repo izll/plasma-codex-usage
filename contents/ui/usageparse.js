@@ -340,3 +340,49 @@ function slotsFromCache(cache, nowMs) {
         list.push(makeWindow(cache.secondary || 0, cache.secondaryWindowMinutes || 0, cache.secondaryResetTs || 0, nowMs))
     return assignSlots(list)
 }
+
+// ── Process check ──────────────────────────────────────────────
+
+// Counts the Codex processes in `ps -eo pid=,ppid=,args= | grep -i codex`
+// output that are the user's own, not the widget's. A process counts when it
+// is codex itself (its program is named codex..., or node/bun runs a codex
+// script), not merely a command line that mentions "codex". Not counted:
+// everything started by usage_report.sh or fetch_usage.sh (its codex
+// app-server included, found through the parent chain) and
+// `codex --version`. While this widget's own run is in flight
+// (ownRunActive), any app-server counts as its own as well, in case one lost
+// its parent.
+function countUserCodexProcesses(text, ownRunActive) {
+    var procs = {}
+    var order = []
+    var lines = String(text || "").split("\n")
+    for (var i = 0; i < lines.length; i++) {
+        var m = lines[i].match(/^\s*(\d+)\s+(\d+)\s+(.*)$/)
+        if (!m) continue
+        procs[m[1]] = { ppid: m[2], args: m[3] }
+        order.push(m[1])
+    }
+    function base(path) { return String(path || "").replace(/^.*\//, "") }
+    function isCodex(args) {
+        var argv = args.split(/\s+/)
+        if (/^codex/i.test(base(argv[0]))) return true
+        return /^(node|nodejs|bun)$/.test(base(argv[0])) && /^codex(\.js)?$/i.test(base(argv[1]))
+    }
+    function widgetScript(args) { return /(usage_report|fetch_usage)\.sh/.test(args) }
+    function ownChain(pid) {
+        for (var depth = 0; depth < 64 && procs[pid]; depth++) {
+            if (widgetScript(procs[pid].args)) return true
+            pid = procs[pid].ppid
+        }
+        return false
+    }
+    var count = 0
+    for (var j = 0; j < order.length; j++) {
+        var args = procs[order[j]].args
+        if (!isCodex(args) || ownChain(order[j])) continue
+        if (/\s--version\b/.test(args)) continue
+        if (ownRunActive && /\bapp-server\b/.test(args)) continue
+        count++
+    }
+    return count
+}

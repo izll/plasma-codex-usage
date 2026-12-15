@@ -244,6 +244,36 @@ Item {
         eq("cache no second", s.second, null)
     }
 
+    function testProcessCheck() {
+        var ps = [
+            "  100     1 /usr/bin/plasmashell --no-respawn",
+            "  200   100 /bin/sh -c ps -eo pid=,ppid=,args= 2>/dev/null | grep -i codex",
+            "  201   200 grep -i codex",
+            "  300   100 sh '/home/u/.local/share/plasma/plasmoids/com.github.izll.codexusage/contents/scripts/usage_report.sh' poll",
+            "  301   300 sh '/home/u/.local/share/plasma/plasmoids/com.github.izll.codexusage/contents/scripts/usage_report.sh' poll",
+            "  302   301 timeout -k 2 20 /home/u/.nvm/versions/node/v22/bin/codex app-server --listen stdio://",
+            "  303   302 node /home/u/.nvm/versions/node/v22/bin/codex app-server --listen stdio://",
+            "  304   303 /home/u/.nvm/versions/node/v22/lib/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex app-server --listen stdio://",
+            "  305   300 grep -Eq ... /run/user/1000/codex-usage-widget/.raw.x",
+            "  400   100 codex --version"
+        ]
+        eq("own processes only", P.countUserCodexProcesses(ps.join("\n"), false), 0)
+        var user = ps.concat(["  500   499 node /home/u/.nvm/versions/node/v22/bin/codex",
+                              "  501   500 /home/u/.nvm/.../codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"])
+        eq("user codex counts", P.countUserCodexProcesses(user.join("\n"), false), 2)
+        var orphan = ps.concat(["  600     1 /home/u/.nvm/.../bin/codex app-server --listen stdio://"])
+        eq("orphan app-server outside a run", P.countUserCodexProcesses(orphan.join("\n"), false), 1)
+        eq("orphan app-server during a run", P.countUserCodexProcesses(orphan.join("\n"), true), 0)
+        var ide = ["  700   650 /home/u/.vscode/extensions/openai.chatgpt/bin/linux-x86_64/codex app-server --analytics-default-enabled"]
+        eq("IDE app-server counts", P.countUserCodexProcesses(ide.join("\n"), false), 1)
+        eq("empty", P.countUserCodexProcesses("", false), 0)
+        var mentions = ["  800   799 node -e const C=process.env.CODEX_HOME",
+                        "  801   799 kate /home/u/notes/codex-ideas.txt",
+                        "  802   799 /usr/bin/python3 /home/u/bin/codex-stats.py"]
+        eq("mentions do not count", P.countUserCodexProcesses(mentions.join("\n"), false), 0)
+        eq("codex.js via node", P.countUserCodexProcesses("  900 1 node /x/lib/node_modules/@openai/codex/bin/codex.js resume", false), 1)
+    }
+
     Component.onCompleted: {
         testHelpers()
         testLiveShape()
@@ -254,6 +284,7 @@ Item {
         testSignedOutAndErrors()
         testSessionLogs()
         testCache()
+        testProcessCheck()
         console.log("parse_test: " + passed + " passed, " + failed + " failed")
         Qt.exit(failed === 0 ? 0 : 1)
     }

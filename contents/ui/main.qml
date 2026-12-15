@@ -5,6 +5,7 @@ import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasma5support as Plasma5Support
 import org.kde.plasma.core as PlasmaCore
+import "usageparse.js" as UsageParse
 
 PlasmoidItem {
     id: root
@@ -15,23 +16,56 @@ PlasmoidItem {
         currentLanguage: Plasmoid.configuration.language || "system"
     }
 
-    // ── Primary usage (weekly / primary) ──
+    // ── Main usage window (the weekly one, else the longest) ──
+    // Windows are told apart by their length (usageparse.js), not by the
+    // primary/secondary position: on a Plus plan primary is the 5-hour one.
     property real weeklyUsagePercent: 0
     property var weeklyResetTime: null
     property int weeklyWindowMinutes: 10080
 
-    // ── Secondary usage (optional) ──
+    // ── Second window (the 5-hour one, else the next longest; optional) ──
     property real secondaryUsagePercent: 0
     property var secondaryResetTime: null
     property int secondaryWindowMinutes: 0
     property bool hasSecondary: false
 
-    // Extra model quotas (e.g. GPT-Codex-Spark) — [{name, primaryPct, primaryWindowMin, secondaryPct, secondaryWindowMin}]
+    // "Weekly", "5-hour", or the window's length ("30d") for other windows
+    function windowTitle(minutes, fallback) {
+        if (minutes === UsageParse.WEEKLY_MINUTES) return i18n.tr("Weekly")
+        if (minutes === UsageParse.SESSION_MINUTES) return i18n.tr("5-hour")
+        return UsageParse.windowLabel(minutes) || fallback
+    }
+    readonly property string weeklyLabel: windowTitle(root.weeklyWindowMinutes, i18n.tr("Weekly"))
+    readonly property string secondaryLabel: windowTitle(root.secondaryWindowMinutes, i18n.tr("Secondary"))
+
+    // Extra model quotas (e.g. GPT-Codex-Spark) — [{name, percent, windowMin}]
     property var extraQuotas: []
 
     // ── Account ──
     property string planName: ""
     property string accountEmail: ""
+
+    // ── Limit details (live source; partly also in the session logs) ──
+    property var credits: null              // {hasCredits, unlimited, balance}
+    property int resetCreditsAvailable: 0   // free limit resets the user can redeem in Codex
+    property bool limitReached: false
+
+    // ── Usage source ──
+    // "live" (codex app-server) or "logs" (session-log fallback)
+    property string usageSource: ""
+    // The last live run: ok | nocli | signedout | error | busy ("" before the first)
+    property string liveState: ""
+    property string liveReason: ""
+    property bool usageRunInFlight: false
+    property double usageRunEndedAt: 0
+    // The session logs are read after every live run, for the token stats
+    // and as the fallback; this run's live usage, if any, waits for them.
+    property var pendingLiveUsage: null
+    readonly property bool showFallbackNotice: root.usageSource === "logs"
+        && root.liveState !== "" && root.liveState !== "ok" && root.errorMsg === ""
+    readonly property string fallbackNotice: (root.liveState === "signedout"
+        ? i18n.tr("Codex is not signed in") : i18n.tr("Live usage unavailable"))
+        + " - " + i18n.tr("showing session logs")
 
     // ── State ──
     property string lastUpdate: ""
@@ -100,9 +134,7 @@ PlasmoidItem {
     readonly property int classicBarHeight: Math.round(10 * metricsScale)
     // "7d" / "5h" style label for a rate-limit window, for the panel ring's corner
     function windowLabel(minutes) {
-        if (!minutes) return ""
-        if (minutes % 1440 === 0) return (minutes / 1440) + "d"
-        return Math.round(minutes / 60) + "h"
+        return UsageParse.windowLabel(minutes)
     }
 
     // ── Background ──
@@ -164,14 +196,15 @@ PlasmoidItem {
             console.log("Codex Usage: Cache too old, ignoring")
             return
         }
-        root.weeklyUsagePercent = cache.weekly || 0
-        root.weeklyWindowMinutes = cache.weeklyWindowMinutes || 10080
-        root.weeklyResetTime = cache.weeklyResetTs ? new Date(cache.weeklyResetTs) : null
-        root.hasSecondary = cache.hasSecondary || false
-        root.secondaryUsagePercent = cache.secondary || 0
-        root.secondaryWindowMinutes = cache.secondaryWindowMinutes || 0
-        root.secondaryResetTime = cache.secondaryResetTs ? new Date(cache.secondaryResetTs) : null
+        // Re-sorted by window length: 1.4.0 saved a Plus plan's 5-hour
+        // window as the weekly one
+        var slots = UsageParse.slotsFromCache(cache, Date.now())
+        applyWindows(slots.main, slots.second)
         root.planName = cache.plan || ""
+        root.credits = cache.credits || null
+        root.resetCreditsAvailable = cache.resetCredits || 0
+        root.limitReached = cache.limitReached === true
+        root.usageSource = cache.source || ""
         root.totalInputTokens = cache.totalInput || 0
         root.totalOutputTokens = cache.totalOutput || 0
         root.totalCachedTokens = cache.totalCached || 0
@@ -254,6 +287,10 @@ PlasmoidItem {
             secondaryWindowMinutes: root.secondaryWindowMinutes,
             secondaryResetTs: root.secondaryResetTime ? root.secondaryResetTime.getTime() : null,
             plan: root.planName,
+            credits: root.credits,
+            resetCredits: root.resetCreditsAvailable,
+            limitReached: root.limitReached,
+            source: root.usageSource,
             totalInput: root.totalInputTokens,
             totalOutput: root.totalOutputTokens,
             totalCached: root.totalCachedTokens,
@@ -303,25 +340,53 @@ PlasmoidItem {
         interval: 30000
         running: true
         repeat: true
-        onTriggered: root.nowTick = Date.now()
+        onTriggered: {
+            root.nowTick = Date.now()
+            root.expireWindows()
+        }
+    }
+
+    // A window whose reset time has passed shows 0% until fresh data
+    // arrives; the alerts see the drop (the "Quota Reset" notice).
+    function expireWindows() {
+        var now = Date.now()
+        var changed = false
+        if (root.weeklyResetTime && root.weeklyResetTime.getTime() <= now) {
+            root.weeklyUsagePercent = 0
+            root.weeklyResetTime = null
+            changed = true
+        }
+        if (root.secondaryResetTime && root.secondaryResetTime.getTime() <= now) {
+            root.secondaryUsagePercent = 0
+            root.secondaryResetTime = null
+            changed = true
+        }
+        if (changed) {
+            console.log("Codex Usage: a usage window has reset, showing 0% until fresh data")
+            checkAlerts()
+        }
     }
 
     // ────────────────────────────────────────────────
     // Process checker (visibility feature)
     // ────────────────────────────────────────────────
-    // Polled while the visibility setting needs it, as one persistent source
+    // Polled while the visibility setting needs it, as one persistent source.
+    // The widget's own codex app-server (usage_report.sh) must not count as
+    // "Codex running": usageparse.js drops every process under the widget's
+    // scripts, and any app-server while this widget's run is in flight.
     Plasma5Support.DataSource {
         id: processChecker
         engine: "executable"
         interval: Math.max(Plasmoid.configuration.processCheckInterval || 30, 5) * 1000
         connectedSources: (Plasmoid.configuration.processVisibility || "always") !== "always"
-            ? ["pgrep -f codex 2>/dev/null"] : []
+            ? ["ps -eo pid=,ppid=,args= 2>/dev/null | grep -i codex"] : []
 
         onNewData: function(sourceName, data) {
             var stdout = data["stdout"] || ""
+            var ownRun = root.usageRunInFlight || (Date.now() - root.usageRunEndedAt) < 5000
 
             var wasRunning = root.codexRunning
-            root.codexRunning = stdout.trim().length > 0
+            root.codexRunning = UsageParse.countUserCodexProcesses(stdout, ownRun) > 0
 
             var vis = Plasmoid.configuration.processVisibility || "always"
             if (vis === "fully_hidden") {
@@ -330,8 +395,9 @@ PlasmoidItem {
                     : PlasmaCore.Types.HiddenStatus
             }
 
+            // Not from inside this source's own delivery (#32)
             if (root.codexRunning && !wasRunning) {
-                fetchUsage()
+                Qt.callLater(function() { root.fetchUsage(false) })
             }
         }
     }
@@ -354,42 +420,6 @@ PlasmoidItem {
         target: Plasmoid.configuration
         function onProcessVisibilityChanged() {
             updateProcessVisibility()
-        }
-    }
-
-    // ────────────────────────────────────────────────
-    // Account info (email from auth.json JWT)
-    // ────────────────────────────────────────────────
-    Plasma5Support.DataSource {
-        id: authReader
-        engine: "executable"
-        connectedSources: []
-
-        onNewData: function(sourceName, data) {
-            var stdout = (data["stdout"] || "").trim()
-            disconnectSource(sourceName)
-            if (stdout.length > 0) {
-                try {
-                    var authData = JSON.parse(stdout)
-                    var idToken = (authData.tokens || {}).id_token || ""
-                    if (idToken) {
-                        var parts = idToken.split(".")
-                        if (parts.length >= 2) {
-                            var payload = parts[1]
-                            payload = payload.replace(/-/g, "+").replace(/_/g, "/")
-                            while (payload.length % 4) payload += "="
-                            var decoded = Qt.atob(payload)
-                            var claims = JSON.parse(decoded)
-                            if (claims.email) {
-                                root.accountEmail = claims.email
-                                console.log("Codex Usage: Account email:", root.accountEmail)
-                            }
-                        }
-                    }
-                } catch (e) {
-                    console.log("Codex Usage: Auth parse error:", e)
-                }
-            }
         }
     }
 
@@ -507,150 +537,192 @@ PlasmoidItem {
     }
 
     function checkAlerts() {
-        checkFieldAlert("weekly", i18n.tr("Weekly"), root.weeklyUsagePercent, root.weeklyTimePct, [50, 80, 95])
+        checkFieldAlert("weekly", root.weeklyLabel, root.weeklyUsagePercent, root.weeklyTimePct, [50, 80, 95])
     }
 
     // ────────────────────────────────────────────────
-    // Data fetcher (shell script)
+    // Data sources
     // ────────────────────────────────────────────────
+    // 1. Live: usage_report.sh asks Codex itself (`codex app-server`,
+    //    account/read and account/rateLimits/read, read-only, no tokens).
+    // 2. Then the session logs (fetch_usage.sh): always for the token stats,
+    //    and for the limits when the live run had none (Codex missing, not
+    //    signed in, or the app-server failed).
+    //
+    // Both are one-shots: their own DataSources with interval 0, connected per
+    // run and dropped in onNewData, never bound to state (#32). The commands
+    // are constant strings, a few in all (every distinct executable command
+    // stays in plasmashell's memory).
+    function shQuote(s) {
+        return "'" + String(s).replace(/'/g, "'\\''") + "'"
+    }
+    function scriptPath(name) {
+        return Qt.resolvedUrl("../scripts/" + name).toString().replace("file://", "")
+    }
+    readonly property string usagePollCmd: "sh " + shQuote(scriptPath("usage_report.sh")) + " poll"
+    readonly property string usageForceCmd: "sh " + shQuote(scriptPath("usage_report.sh")) + " force"
+    readonly property string logsCmd: "sh " + shQuote(scriptPath("fetch_usage.sh"))
+
     Plasma5Support.DataSource {
-        id: usageFetcher
+        id: usageRunner
         engine: "executable"
+        interval: 0
         connectedSources: []
 
         onNewData: function(sourceName, data) {
-            var stdout = (data["stdout"] || "").trim()
             disconnectSource(sourceName)
-            root.isLoading = false
-
-            if (stdout === "NODATA" || stdout.length < 5) {
-                root.errorMsg = i18n.tr("No session logs found")
-                console.log("Codex Usage: No data from fetch script")
-                return
-            }
-
-            try {
-                // The fetch script emits one line per limit type: the account
-                // limit first, then any extra model quotas (e.g. Codex-Spark).
-                var lines = stdout.split("\n").filter(function(l) { return l.trim().length > 2 })
-                var extras = []
-                for (var li = 1; li < lines.length; li++) {
-                    try {
-                        var xEntry = JSON.parse(lines[li])
-                        var xrl = (xEntry.payload || xEntry).rate_limits || {}
-                        var xp = xrl.primary || {}
-                        var xs = xrl.secondary || {}
-                        extras.push({
-                            name: xrl.limit_name || xrl.limit_id || "?",
-                            primaryPct: xp.used_percent !== undefined ? xp.used_percent : -1,
-                            primaryWindowMin: xp.window_minutes || 0,
-                            secondaryPct: xs.used_percent !== undefined ? xs.used_percent : -1,
-                            secondaryWindowMin: xs.window_minutes || 0
-                        })
-                    } catch (xe) { }
-                }
-                root.extraQuotas = extras
-
-                var entry = JSON.parse(lines[0])
-                var payload = entry.payload || entry
-                var rateLimits = payload.rate_limits || {}
-                var info = payload.info || {}
-
-                // Primary usage
-                var primary = rateLimits.primary
-                if (primary) {
-                    root.weeklyUsagePercent = primary.used_percent || 0
-                    root.weeklyWindowMinutes = primary.window_minutes || 10080
-                    if (primary.resets_at) {
-                        root.weeklyResetTime = new Date(primary.resets_at * 1000)
-                    }
-                }
-
-                // Secondary usage (optional)
-                var secondary = rateLimits.secondary
-                if (secondary && typeof secondary === "object") {
-                    root.hasSecondary = true
-                    root.secondaryUsagePercent = secondary.used_percent || 0
-                    root.secondaryWindowMinutes = secondary.window_minutes || 0
-                    if (secondary.resets_at) {
-                        root.secondaryResetTime = new Date(secondary.resets_at * 1000)
-                    }
-                } else {
-                    root.hasSecondary = false
-                    root.secondaryUsagePercent = 0
-                    root.secondaryWindowMinutes = 0
-                    root.secondaryResetTime = null
-                }
-
-                // Plan type
-                var planType = rateLimits.plan_type || ""
-                var planMap = {
-                    "pro": "Pro",
-                    "plus": "Plus",
-                    "team": "Team"
-                }
-                root.planName = planMap[planType] || (planType ? planType.charAt(0).toUpperCase() + planType.slice(1) : "")
-
-                // Token stats
-                var total = info.total_token_usage || {}
-                root.totalInputTokens = total.input_tokens || 0
-                root.totalOutputTokens = total.output_tokens || 0
-                root.totalCachedTokens = total.cached_input_tokens || 0
-                root.totalReasoningTokens = total.reasoning_output_tokens || 0
-
-                var last = info.last_token_usage || {}
-                root.lastInputTokens = last.input_tokens || 0
-                root.lastOutputTokens = last.output_tokens || 0
-                root.lastReasoningTokens = last.reasoning_output_tokens || 0
-
-                // Snapshot time
-                if (entry.timestamp) {
-                    root.snapshotAt = new Date(entry.timestamp)
-                }
-
-                root.lastUpdate = Qt.formatTime(new Date(), "hh:mm:ss")
-                root.lastSuccessTime = Date.now()
-                root.isStale = false
-                root.errorMsg = ""
-
-                // Trend history
-                var samples = root.usageSamples.slice()
-                var nowTs = Date.now()
-                if (samples.length === 0 || nowTs - samples[samples.length - 1].t >= 900000) {
-                    samples.push({ t: nowTs, weekly: root.weeklyUsagePercent })
-                }
-                root.usageSamples = samples.filter(function(s) { return nowTs - s.t < 604800000 })
-
-                root.nowTick = Date.now()
-                checkAlerts()
-                if (root.cacheLoaded) saveCache()
-
-                console.log("Codex Usage: Data loaded - weekly:", root.weeklyUsagePercent, "plan:", root.planName)
-            } catch (e) {
-                console.log("Codex Usage: JSON parse error:", e)
-                root.errorMsg = i18n.tr("Parse error")
-            }
+            root.usageRunInFlight = false
+            root.usageRunEndedAt = Date.now()
+            usageRunWatchdog.stop()
+            root.handleUsageRun(data["stdout"] || "")
         }
     }
 
-    function fetchUsage() {
+    Timer {
+        id: usageRunWatchdog
+        // Longer than the script can take (lookup 10 s, lock wait 30 s, run
+        // 22 s), so a run is never given up on while it still works; the
+        // flock makes a run started after this wait for the old one.
+        interval: 120000
+        repeat: false
+        onTriggered: {
+            console.log("Codex Usage: usage run did not report back, allowing a new one")
+            usageRunner.connectedSources = []
+            root.usageRunInFlight = false
+            root.usageRunEndedAt = Date.now()
+            root.pendingLiveUsage = null
+            logsReader.connectSource(root.logsCmd)
+        }
+    }
+
+    // One usage_report.sh run (see usageparse.interpretRun)
+    function handleUsageRun(stdout) {
+        var run = UsageParse.parseRunnerOutput(stdout)
+        var r = UsageParse.interpretRun(run, Date.now())
+        root.liveState = r.state
+        root.liveReason = r.reason
+        root.pendingLiveUsage = r.state === "ok" ? r.usage : null
+
+        if (r.version !== "" && r.version !== root.codexVersion) root.codexVersion = r.version
+        if (r.account) {
+            root.accountEmail = r.account.email
+            if (r.account.plan !== "") root.planName = r.account.plan
+        } else if (r.state === "signedout") {
+            root.accountEmail = ""
+        }
+
+        if (r.state === "ok") {
+            console.log("Codex Usage: live usage" + (run.status && run.status.cached ? " (shared, " + run.status.age + " s old)" : ""))
+        } else {
+            console.log("Codex Usage: no live usage (" + r.state + (r.reason ? ", " + r.reason : "")
+                + (run.stderr ? ": " + run.stderr : "") + "), reading the session logs")
+        }
+        // The next source, not from inside this one's delivery
+        Qt.callLater(function() { logsReader.connectSource(root.logsCmd) })
+    }
+
+    // The session logs: token stats, and the limits when there is no live usage
+    Plasma5Support.DataSource {
+        id: logsReader
+        engine: "executable"
+        interval: 0
+        connectedSources: []
+
+        onNewData: function(sourceName, data) {
+            disconnectSource(sourceName)
+            root.handleLogs(data["stdout"] || "")
+        }
+    }
+
+    function handleLogs(stdout) {
+        root.isLoading = false
         var now = Date.now()
-        if (root.lastFetchTime > 0 && (now - root.lastFetchTime) < 55000) {
+        var logs = UsageParse.parseSessionLogs(stdout, now)
+        var live = root.pendingLiveUsage
+        root.pendingLiveUsage = null
+
+        if (logs && logs.tokens) {
+            root.totalInputTokens = logs.tokens.totalInput
+            root.totalOutputTokens = logs.tokens.totalOutput
+            root.totalCachedTokens = logs.tokens.totalCached
+            root.totalReasoningTokens = logs.tokens.totalReasoning
+            root.lastInputTokens = logs.tokens.lastInput
+            root.lastOutputTokens = logs.tokens.lastOutput
+            root.lastReasoningTokens = logs.tokens.lastReasoning
+            if (logs.snapshotMs > 0) root.snapshotAt = new Date(logs.snapshotMs)
+        }
+
+        var usage = live || logs
+        if (!usage) {
+            root.errorMsg = root.liveState === "signedout" ? i18n.tr("Codex is not signed in") : i18n.tr("No session logs found")
+            console.log("Codex Usage: No usage data (live: " + root.liveState + ", no session logs)")
+            return
+        }
+        applyUsage(usage)
+    }
+
+    // Shows one usage in the common shape of usageparse.js
+    function applyWindows(main, second) {
+        root.weeklyUsagePercent = main ? main.percent : 0
+        root.weeklyWindowMinutes = main && main.minutes > 0 ? main.minutes : UsageParse.WEEKLY_MINUTES
+        root.weeklyResetTime = main && main.resetMs > 0 ? new Date(main.resetMs) : null
+        root.hasSecondary = second !== null && second !== undefined
+        root.secondaryUsagePercent = second ? second.percent : 0
+        root.secondaryWindowMinutes = second ? second.minutes : 0
+        root.secondaryResetTime = second && second.resetMs > 0 ? new Date(second.resetMs) : null
+    }
+
+    function applyUsage(u) {
+        applyWindows(u.weekly, u.secondary)
+        root.extraQuotas = u.extras
+        if (u.plan !== "") root.planName = u.plan
+        root.credits = u.credits
+        root.resetCreditsAvailable = u.resetCreditsAvailable
+        root.limitReached = u.limitReached
+        root.usageSource = u.source
+
+        root.lastUpdate = Qt.formatTime(new Date(), "hh:mm:ss")
+        root.lastSuccessTime = Date.now()
+        root.isStale = false
+        root.errorMsg = ""
+
+        // Trend history
+        var samples = root.usageSamples.slice()
+        var nowTs = Date.now()
+        if (samples.length === 0 || nowTs - samples[samples.length - 1].t >= 900000) {
+            samples.push({ t: nowTs, weekly: root.weeklyUsagePercent })
+        }
+        root.usageSamples = samples.filter(function(s) { return nowTs - s.t < 604800000 })
+
+        root.nowTick = Date.now()
+        checkAlerts()
+        if (root.cacheLoaded) saveCache()
+
+        console.log("Codex Usage: Data loaded (" + u.source + ") - " + root.weeklyLabel + ":", root.weeklyUsagePercent,
+            root.hasSecondary ? root.secondaryLabel + ": " + root.secondaryUsagePercent : "", "plan:", root.planName)
+    }
+
+    // force: the Refresh button, past the throttle and the shared report's TTL
+    function fetchUsage(force) {
+        var now = Date.now()
+        if (root.usageRunInFlight) {
+            console.log("Codex Usage: Skipping fetch, a usage run is in flight")
+            return
+        }
+        if (!force && root.lastFetchTime > 0 && (now - root.lastFetchTime) < 55000) {
             console.log("Codex Usage: Skipping fetch, too soon since last request")
             root.isLoading = false
             return
         }
         root.lastFetchTime = now
         root.isLoading = true
-        root.errorMsg = ""
-
-        var script = Qt.resolvedUrl("../scripts/fetch_usage.sh").toString().replace("file://", "")
-        usageFetcher.connectSource("sh '" + script + "'")
+        root.usageRunInFlight = true
+        usageRunWatchdog.restart()
+        usageRunner.connectSource(force ? root.usageForceCmd : root.usagePollCmd)
     }
 
     function refresh() {
-        root.lastFetchTime = 0
-        fetchUsage()
+        fetchUsage(true)
     }
 
     // ────────────────────────────────────────────────
@@ -661,7 +733,7 @@ PlasmoidItem {
         interval: Math.max(Plasmoid.configuration.refreshInterval || 5, 1) * 60000
         running: true
         repeat: true
-        onTriggered: fetchUsage()
+        onTriggered: root.fetchUsage(false)
     }
 
     // ────────────────────────────────────────────────
@@ -935,7 +1007,7 @@ PlasmoidItem {
                     RowLayout {
                         Layout.fillWidth: true
                         PlasmaComponents.Label {
-                            text: i18n.tr("Weekly")
+                            text: root.weeklyLabel
                             font.bold: true
                         }
                         Item { Layout.fillWidth: true }
@@ -987,7 +1059,7 @@ PlasmoidItem {
                     RowLayout {
                         Layout.fillWidth: true
                         PlasmaComponents.Label {
-                            text: i18n.tr("Secondary")
+                            text: root.secondaryLabel
                             font.bold: true
                         }
                         Item { Layout.fillWidth: true }
@@ -1037,9 +1109,16 @@ PlasmoidItem {
                     delegate: ModelRow {
                         required property var modelData
                         label: modelData.name.replace(/^GPT-[0-9.]+-/, "")
-                        percent: root.shown(modelData.secondaryPct >= 0 ? modelData.secondaryPct : Math.max(modelData.primaryPct, 0))
+                        percent: root.shown(modelData.percent)
                         barColor: "#10a37f"
                     }
+                }
+
+                PlasmaComponents.Label {
+                    visible: root.resetCreditsAvailable > 0
+                    text: i18n.tr("Free resets") + ": " + root.resetCreditsAvailable
+                    font.pixelSize: Kirigami.Theme.smallFont.pixelSize
+                    color: Kirigami.Theme.disabledTextColor
                 }
             }
         }
@@ -1317,6 +1396,25 @@ PlasmoidItem {
                             }
                         }
 
+                        PlasmaComponents.Label {
+                            visible: root.limitReached
+                            Layout.fillWidth: true
+                            text: "⚠ " + i18n.tr("Usage limit reached")
+                            font.pixelSize: Kirigami.Theme.smallFont.pixelSize
+                            font.bold: true
+                            color: Kirigami.Theme.negativeTextColor
+                            wrapMode: Text.WordWrap
+                        }
+
+                        PlasmaComponents.Label {
+                            visible: root.showFallbackNotice
+                            Layout.fillWidth: true
+                            text: root.fallbackNotice
+                            font.pixelSize: Kirigami.Theme.smallFont.pixelSize
+                            color: Kirigami.Theme.neutralTextColor
+                            wrapMode: Text.WordWrap
+                        }
+
                         Rectangle {
                             Layout.fillWidth: true
                             height: 1
@@ -1474,13 +1572,13 @@ PlasmoidItem {
     toolTipSubText: {
         var parts = []
         if (Plasmoid.configuration.showWeekly !== false) {
-            var weeklyStr = i18n.tr("Weekly") + ": " + Math.round(root.shown(root.weeklyUsagePercent)) + "%" + root.percentSuffix
+            var weeklyStr = root.weeklyLabel + ": " + Math.round(root.shown(root.weeklyUsagePercent)) + "%" + root.percentSuffix
             var weeklyRemaining = formatTimeRemaining(root.weeklyResetTime)
             if (weeklyRemaining) weeklyStr += " (" + weeklyRemaining + ")"
             parts.push(weeklyStr)
         }
         if (root.hasSecondary) {
-            parts.push(i18n.tr("Secondary") + ": " + Math.round(root.shown(root.secondaryUsagePercent)) + "%" + root.percentSuffix)
+            parts.push(root.secondaryLabel + ": " + Math.round(root.shown(root.secondaryUsagePercent)) + "%" + root.percentSuffix)
         }
         return parts.join(" | ")
     }
@@ -1494,10 +1592,9 @@ PlasmoidItem {
         var iconSource = Qt.resolvedUrl("../icons/codex-usage-widget.svg").toString().replace("file://", "")
         iconInstaller.connectSource("bash -c 'ICON_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps && mkdir -p $ICON_DIR && cp \"" + iconSource + "\" $ICON_DIR/codex-usage-widget.svg && chmod 644 $ICON_DIR/codex-usage-widget.svg 2>/dev/null'")
         loadCache()
-        authReader.connectSource("cat ${CODEX_CONFIG_DIR:-$HOME/.codex}/auth.json 2>/dev/null")
         versionReader.connectSource("codex --version 2>/dev/null")
         if (Plasmoid.configuration.enableUpdateCheck !== false) checkForUpdate()
-        fetchUsage()
+        fetchUsage(false)
         updateProcessVisibility()
     }
 }

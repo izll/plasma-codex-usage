@@ -151,7 +151,15 @@ QtObject {
             "Run 'codex' to generate session logs": "Run 'codex' to generate session logs",
             "Values under 2 min may cause excessive disk reads": "Values under 2 min may cause excessive disk reads",
             "Token Stats (Total)": "Token Stats (Total)",
-            "Parse error": "Parse error"
+            "Parse error": "Parse error",
+            "5-hour": "5-hour",
+            "Credits": "Credits",
+            "Unlimited": "Unlimited",
+            "Free resets": "Free resets",
+            "Usage limit reached": "Usage limit reached",
+            "Codex is not signed in": "Codex is not signed in",
+            "Live usage unavailable": "Live usage unavailable",
+            "showing session logs": "showing session logs"
         },
         "hu_HU": {
             "Metrics size (panel and popup):": "Mérőszám méret (panel és felugró):",
@@ -288,7 +296,15 @@ QtObject {
             "Run 'codex' to generate session logs": "Futtasd a 'codex'-et munkamenet naplók létrehozásához",
             "Values under 2 min may cause excessive disk reads": "2 perc alatti értékek túlzott lemezolvasást okozhatnak",
             "Token Stats (Total)": "Token statisztikák (összesen)",
-            "Parse error": "Feldolgozási hiba"
+            "Parse error": "Feldolgozási hiba",
+            "5-hour": "5 órás",
+            "Credits": "Kreditek",
+            "Unlimited": "Korlátlan",
+            "Free resets": "Ingyenes visszaállítások",
+            "Usage limit reached": "Használati korlát elérve",
+            "Codex is not signed in": "A Codex nincs bejelentkezve",
+            "Live usage unavailable": "Élő használati adat nem érhető el",
+            "showing session logs": "munkamenet naplók alapján"
         },
         "de_DE": {
             "Metrics size (panel and popup):": "Metrikgröße (Leiste und Popup):",
@@ -419,7 +435,15 @@ QtObject {
             "Run 'codex' to generate session logs": "Führen Sie 'codex' aus, um Sitzungsprotokolle zu erstellen",
             "Values under 2 min may cause excessive disk reads": "Werte unter 2 Min können übermäßige Lesezugriffe verursachen",
             "Token Stats (Total)": "Token-Statistiken (Gesamt)",
-            "Parse error": "Analysefehler"
+            "Parse error": "Analysefehler",
+            "5-hour": "5 Stunden",
+            "Credits": "Guthaben",
+            "Unlimited": "Unbegrenzt",
+            "Free resets": "Kostenlose Zurücksetzungen",
+            "Usage limit reached": "Nutzungslimit erreicht",
+            "Codex is not signed in": "Codex ist nicht angemeldet",
+            "Live usage unavailable": "Live-Nutzung nicht verfügbar",
+            "showing session logs": "Daten aus Sitzungsprotokollen"
         },
         "fr_FR": {
             "Metrics size (panel and popup):": "Taille des métriques (panneau et fenêtre):",
@@ -550,7 +574,15 @@ QtObject {
             "Run 'codex' to generate session logs": "Exécutez 'codex' pour générer des journaux de session",
             "Values under 2 min may cause excessive disk reads": "Les valeurs sous 2 min peuvent causer des lectures disque excessives",
             "Token Stats (Total)": "Statistiques de tokens (Total)",
-            "Parse error": "Erreur d'analyse"
+            "Parse error": "Erreur d'analyse",
+            "5-hour": "5 heures",
+            "Credits": "Crédits",
+            "Unlimited": "Illimité",
+            "Free resets": "Réinitialisations gratuites",
+            "Usage limit reached": "Limite d'utilisation atteinte",
+            "Codex is not signed in": "Codex n'est pas connecté",
+            "Live usage unavailable": "Utilisation en direct indisponible",
+            "showing session logs": "données des journaux de session"
         },
         "es_ES": {
             "Metrics size (panel and popup):": "Tamaño de las métricas (panel y ventana):",
@@ -681,7 +713,15 @@ QtObject {
             "Run 'codex' to generate session logs": "Ejecuta 'codex' para generar registros de sesión",
             "Values under 2 min may cause excessive disk reads": "Valores bajo 2 min pueden causar lecturas de disco excesivas",
             "Token Stats (Total)": "Estadísticas de tokens (Total)",
-            "Parse error": "Error de análisis"
+            "Parse error": "Error de análisis",
+            "5-hour": "5 horas",
+            "Credits": "Créditos",
+            "Unlimited": "Ilimitado",
+            "Free resets": "Restablecimientos gratuitos",
+            "Usage limit reached": "Límite de uso alcanzado",
+            "Codex is not signed in": "Codex no ha iniciado sesión",
+            "Live usage unavailable": "Uso en vivo no disponible",
+            "showing session logs": "datos de los registros de sesión"
         },
         "it_IT": {
             "Metrics size (panel and popup):": "Dimensione metriche (pannello e popup):",
@@ -812,7 +852,15 @@ QtObject {
             "Run 'codex' to generate session logs": "Esegui 'codex' per generare log di sessione",
             "Values under 2 min may cause excessive disk reads": "Valori sotto 2 min possono causare letture disco eccessive",
             "Token Stats (Total)": "Statistiche token (Totale)",
-            "Parse error": "Errore di analisi"
+            "Parse error": "Errore di analisi",
+            "5-hour": "5 ore",
+            "Credits": "Crediti",
+            "Unlimited": "Illimitato",
+            "Free resets": "Reimpostazioni gratuite",
+            "Usage limit reached": "Limite di utilizzo raggiunto",
+            "Codex is not signed in": "Codex non ha effettuato l'accesso",
+            "Live usage unavailable": "Utilizzo in tempo reale non disponibile",
+            "showing session logs": "dati dai log di sessione"
         },
         "pt_BR": {
             "Metrics size (panel and popup):": "Tamanho das métricas (painel e popup):",
@@ -943,7 +991,15 @@ QtObject {
             "Run 'codex' to generate session logs": "Execute 'codex' para gerar logs de sessão",
             "Values under 2 min may cause excessive disk reads": "Valores abaixo de 2 min podem causar leituras de disco excessivas",
             "Token Stats (Total)": "Estatísticas de tokens (Total)",
-            "Parse error": "Erro de análise"
+            "Parse error": "Erro de análise",
+            "5-hour": "5 horas",
+            "Credits": "Créditos",
+            "Unlimited": "Ilimitado",
+            "Free resets": "Redefinições gratuitas",
+            "Usage limit reached": "Limite de uso atingido",
+            "Codex is not signed in": "O Codex não está conectado",
+            "Live usage unavailable": "Uso em tempo real indisponível",
+            "showing session logs": "dados dos logs de sessão"
         },
         "ru_RU": {
             "Metrics size (panel and popup):": "Размер метрик (панель и окно):",
@@ -1074,7 +1130,15 @@ QtObject {
             "Run 'codex' to generate session logs": "Запустите 'codex' для создания логов сессий",
             "Values under 2 min may cause excessive disk reads": "Значения менее 2 мин могут вызвать чрезмерное чтение диска",
             "Token Stats (Total)": "Статистика токенов (Всего)",
-            "Parse error": "Ошибка разбора"
+            "Parse error": "Ошибка разбора",
+            "5-hour": "5 часов",
+            "Credits": "Кредиты",
+            "Unlimited": "Без ограничений",
+            "Free resets": "Бесплатные сбросы",
+            "Usage limit reached": "Лимит использования исчерпан",
+            "Codex is not signed in": "Codex не выполнил вход",
+            "Live usage unavailable": "Данные в реальном времени недоступны",
+            "showing session logs": "данные из журналов сессий"
         },
         "pl_PL": {
             "Metrics size (panel and popup):": "Rozmiar wskaźników (panel i okno):",
@@ -1205,7 +1269,15 @@ QtObject {
             "Run 'codex' to generate session logs": "Uruchom 'codex', aby wygenerować logi sesji",
             "Values under 2 min may cause excessive disk reads": "Wartości poniżej 2 min mogą powodować nadmierne odczyty dysku",
             "Token Stats (Total)": "Statystyki tokenów (Razem)",
-            "Parse error": "Błąd parsowania"
+            "Parse error": "Błąd parsowania",
+            "5-hour": "5 godzin",
+            "Credits": "Kredyty",
+            "Unlimited": "Bez limitu",
+            "Free resets": "Darmowe resety",
+            "Usage limit reached": "Osiągnięto limit użycia",
+            "Codex is not signed in": "Codex nie jest zalogowany",
+            "Live usage unavailable": "Bieżące użycie niedostępne",
+            "showing session logs": "dane z dzienników sesji"
         },
         "nl_NL": {
             "Metrics size (panel and popup):": "Metriekgrootte (paneel en pop-up):",
@@ -1336,7 +1408,15 @@ QtObject {
             "Run 'codex' to generate session logs": "Voer 'codex' uit om sessielogs te genereren",
             "Values under 2 min may cause excessive disk reads": "Waarden onder 2 min kunnen overmatige schijfleesbewerkingen veroorzaken",
             "Token Stats (Total)": "Token statistieken (Totaal)",
-            "Parse error": "Analysefout"
+            "Parse error": "Analysefout",
+            "5-hour": "5 uur",
+            "Credits": "Tegoed",
+            "Unlimited": "Onbeperkt",
+            "Free resets": "Gratis resets",
+            "Usage limit reached": "Gebruikslimiet bereikt",
+            "Codex is not signed in": "Codex is niet aangemeld",
+            "Live usage unavailable": "Live gebruik niet beschikbaar",
+            "showing session logs": "gegevens uit sessielogboeken"
         },
         "tr_TR": {
             "Metrics size (panel and popup):": "Ölçüm boyutu (panel ve açılır pencere):",
@@ -1467,7 +1547,15 @@ QtObject {
             "Run 'codex' to generate session logs": "Oturum günlükleri oluşturmak için 'codex' çalıştırın",
             "Values under 2 min may cause excessive disk reads": "2 dk altındaki değerler aşırı disk okumalarına neden olabilir",
             "Token Stats (Total)": "Token istatistikleri (Toplam)",
-            "Parse error": "Ayrıştırma hatası"
+            "Parse error": "Ayrıştırma hatası",
+            "5-hour": "5 saatlik",
+            "Credits": "Krediler",
+            "Unlimited": "Sınırsız",
+            "Free resets": "Ücretsiz sıfırlamalar",
+            "Usage limit reached": "Kullanım sınırına ulaşıldı",
+            "Codex is not signed in": "Codex'te oturum açılmamış",
+            "Live usage unavailable": "Canlı kullanım verisi yok",
+            "showing session logs": "oturum günlüklerinden"
         },
         "ja_JP": {
             "Metrics size (panel and popup):": "メトリクスサイズ (パネルとポップアップ):",
@@ -1598,7 +1686,15 @@ QtObject {
             "Run 'codex' to generate session logs": "'codex'を実行してセッションログを生成してください",
             "Values under 2 min may cause excessive disk reads": "2分未満の値は過度なディスク読み取りを引き起こす可能性があります",
             "Token Stats (Total)": "トークン統計（合計）",
-            "Parse error": "解析エラー"
+            "Parse error": "解析エラー",
+            "5-hour": "5時間",
+            "Credits": "クレジット",
+            "Unlimited": "無制限",
+            "Free resets": "無料リセット",
+            "Usage limit reached": "使用上限に達しました",
+            "Codex is not signed in": "Codex にサインインしていません",
+            "Live usage unavailable": "ライブ使用量を取得できません",
+            "showing session logs": "セッションログを表示中"
         },
         "ko_KR": {
             "Metrics size (panel and popup):": "지표 크기 (패널 및 팝업):",
@@ -1729,7 +1825,15 @@ QtObject {
             "Run 'codex' to generate session logs": "'codex'를 실행하여 세션 로그를 생성하세요",
             "Values under 2 min may cause excessive disk reads": "2분 미만의 값은 과도한 디스크 읽기를 유발할 수 있습니다",
             "Token Stats (Total)": "토큰 통계 (합계)",
-            "Parse error": "구문 분석 오류"
+            "Parse error": "구문 분석 오류",
+            "5-hour": "5시간",
+            "Credits": "크레딧",
+            "Unlimited": "무제한",
+            "Free resets": "무료 초기화",
+            "Usage limit reached": "사용 한도 도달",
+            "Codex is not signed in": "Codex에 로그인되어 있지 않음",
+            "Live usage unavailable": "실시간 사용량을 가져올 수 없음",
+            "showing session logs": "세션 로그 표시 중"
         },
         "zh_CN": {
             "Metrics size (panel and popup):": "指标大小 (面板和弹窗):",
@@ -1860,7 +1964,15 @@ QtObject {
             "Run 'codex' to generate session logs": "运行'codex'以生成会话日志",
             "Values under 2 min may cause excessive disk reads": "低于2分钟的值可能导致过多磁盘读取",
             "Token Stats (Total)": "Token统计（总计）",
-            "Parse error": "解析错误"
+            "Parse error": "解析错误",
+            "5-hour": "5 小时",
+            "Credits": "额度",
+            "Unlimited": "无限制",
+            "Free resets": "免费重置",
+            "Usage limit reached": "已达使用上限",
+            "Codex is not signed in": "Codex 未登录",
+            "Live usage unavailable": "无法获取实时用量",
+            "showing session logs": "显示会话日志数据"
         },
         "zh_TW": {
             "Metrics size (panel and popup):": "指標大小 (面板和彈出視窗):",
@@ -1991,7 +2103,15 @@ QtObject {
             "Run 'codex' to generate session logs": "執行'codex'以產生工作階段日誌",
             "Values under 2 min may cause excessive disk reads": "低於2分鐘的值可能導致過多磁碟讀取",
             "Token Stats (Total)": "Token統計（總計）",
-            "Parse error": "解析錯誤"
+            "Parse error": "解析錯誤",
+            "5-hour": "5 小時",
+            "Credits": "額度",
+            "Unlimited": "無限制",
+            "Free resets": "免費重設",
+            "Usage limit reached": "已達使用上限",
+            "Codex is not signed in": "Codex 未登入",
+            "Live usage unavailable": "無法取得即時用量",
+            "showing session logs": "顯示工作階段記錄資料"
         }
     })
 
