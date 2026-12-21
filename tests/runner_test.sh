@@ -212,7 +212,7 @@ for MSG in \
     '{"jsonrpc":"2.0","id":9,"method":"account/rateLimitResetCredit/consume"}' \
     '{"jsonrpc":"2.0","id":9,"method":"account/logout"}' \
     '{"jsonrpc":"2.0","id":9,"method":"account/login/start"}' \
-    '{"jsonrpc":"2.0","id":3,"method":"account/rateLimits/read","params":null}' \
+    '{"jsonrpc":"2.0","id":3,"method":"account/rateLimits/read","params":{"excludeResetCreditDetails":true}}' \
     '{"jsonrpc":"2.0","id":2,"method":"account/read","params":{"refreshToken":true}}' \
     ''; do
     OUT=$(sends "$MSG")
@@ -283,6 +283,25 @@ OUT=$(runner force)
 check "old temp files removed" [ "$(ls -A "$STATE" | grep -c 'OLD123')" = "0" ]
 check "fresh temp file kept" [ -e "$STATE/.raw.NEW123" ]
 check "report kept" [ "$(reports)" = "1" ]
+
+# 22. Several installs: the highest `codex --version` wins, not the first one
+# found (an old nvm Node version next to a newer ~/.local/bin install)
+reset_state
+mkdir -p "$WORK/home/.nvm/versions/node/v18.0.0/bin" "$WORK/home/.local/bin"
+mkwrap() { # path version
+    printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli %s"; exit 0; fi\nexec "%s" "$@"\n' "$2" "$FAKE" >"$1"
+    chmod +x "$1"
+}
+mkwrap "$WORK/home/.nvm/versions/node/v18.0.0/bin/codex" 0.136.0
+mkwrap "$WORK/home/.local/bin/codex" 0.174.0
+OUT=$(CLI= LOOKUP=1 runner force)
+check "newest install chosen" [ "$(head -n 1 "$STATE/cli")" = "$WORK/home/.local/bin/codex" ]
+check "newest install answers" has '^RESULT {"id":3'
+rm -f "$STATE/cli"
+mkwrap "$WORK/home/.nvm/versions/node/v18.0.0/bin/codex" 0.180.1
+OUT=$(CLI= LOOKUP=1 runner force)
+check "newer nvm install chosen" [ "$(head -n 1 "$STATE/cli")" = "$WORK/home/.nvm/versions/node/v18.0.0/bin/codex" ]
+rm -rf "$WORK/home/.nvm" "$WORK/home/.local/bin/codex"
 
 echo "runner_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

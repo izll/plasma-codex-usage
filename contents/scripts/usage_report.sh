@@ -145,27 +145,48 @@ fi
 newest() { # newest of the given glob matches, by version-sorted path
     for p in "$@"; do [ -x "$p" ] && printf '%s\n' "$p"; done | sort -V | tail -n 1
 }
+# Several installs can coexist (an old nvm Node version next to a newer
+# ~/.local/bin one), so every candidate is collected and the one with the
+# highest `codex --version` wins; without a version the first one found does.
+codex_version() { # prints the version number of the given codex, or nothing
+    ( cd "$RUNTIME" 2>/dev/null || cd /
+      PATH="$(dirname "$1"):$PATH" timeout -k 1 5 "$1" --version ) 2>/dev/null </dev/null \
+        | grep -o '[0-9][0-9]*\.[0-9][0-9.]*' | head -n 1
+}
 find_codex() {
     if [ -n "$CODEX_USAGE_CLI" ]; then
         [ -x "$CODEX_USAGE_CLI" ] && printf '%s\n' "$CODEX_USAGE_CLI"
         return
     fi
-    c=$(command -v codex 2>/dev/null)
-    case "$c" in /*) [ -x "$c" ] && { printf '%s\n' "$c"; return; } ;; esac
-    [ "$CODEX_USAGE_HOME_LOOKUP" = "0" ] && return
-    for root in "${NVM_DIR:-$HOME/.nvm}" "$HOME/.nvm" "${XDG_CONFIG_HOME:-$HOME/.config}/nvm"; do
-        c=$(newest "$root"/versions/node/*/bin/codex)
-        [ -n "$c" ] && { printf '%s\n' "$c"; return; }
-    done
-    for c in "$HOME/.local/bin/codex" "$HOME/.npm-global/bin/codex" "$HOME/.volta/bin/codex" \
-             "$HOME/.bun/bin/codex" /usr/local/bin/codex; do
-        if [ -x "$c" ]; then printf '%s\n' "$c"; return; fi
-    done
-    # A login profile may print other things too: keep the first executable
-    ( cd "$RUNTIME" && exec timeout -k 2 10 bash -lc 'command -v codex' ) 2>/dev/null </dev/null \
-        | while IFS= read -r c; do
-            case "$c" in /*) if [ -x "$c" ]; then printf '%s\n' "$c"; break; fi ;; esac
+    {
+        c=$(command -v codex 2>/dev/null)
+        case "$c" in /*) [ -x "$c" ] && printf '%s\n' "$c" ;; esac
+        if [ "$CODEX_USAGE_HOME_LOOKUP" != "0" ]; then
+            for root in "${NVM_DIR:-$HOME/.nvm}" "$HOME/.nvm" "${XDG_CONFIG_HOME:-$HOME/.config}/nvm"; do
+                newest "$root"/versions/node/*/bin/codex
+            done
+            for c in "$HOME/.local/bin/codex" "$HOME/.npm-global/bin/codex" "$HOME/.volta/bin/codex" \
+                     "$HOME/.bun/bin/codex" /usr/local/bin/codex /usr/bin/codex; do
+                [ -x "$c" ] && printf '%s\n' "$c"
+            done
+            # A login profile may print other things too: keep the first executable
+            ( cd "$RUNTIME" && exec timeout -k 2 10 bash -lc 'command -v codex' ) 2>/dev/null </dev/null \
+                | while IFS= read -r c; do
+                    case "$c" in /*) if [ -x "$c" ]; then printf '%s\n' "$c"; break; fi ;; esac
+                done
+        fi
+    } | awk '!seen[$0]++' | {
+        first="" best="" bestv=""
+        while IFS= read -r c; do
+            [ -n "$first" ] || first=$c
+            v=$(codex_version "$c")
+            [ -n "$v" ] || continue
+            if [ -z "$bestv" ] || [ "$(printf '%s\n%s\n' "$bestv" "$v" | sort -V | tail -n 1)" != "$bestv" ]; then
+                best=$c; bestv=$v
+            fi
         done
+        [ -n "$best" ] && printf '%s\n' "$best" || { [ -n "$first" ] && printf '%s\n' "$first"; }
+    }
 }
 
 # The lookup result is kept for CODEX_USAGE_CLI_TTL seconds (default 300) in
@@ -217,7 +238,9 @@ WIDGET_VERSION=$(sed -n 's/.*"Version"[[:space:]]*:[[:space:]]*"\([0-9.]*\)".*/\
 MSG_INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-usage-widget","title":"Codex Usage widget","version":"'"$WIDGET_VERSION"'"}}}'
 MSG_INITIALIZED='{"jsonrpc":"2.0","method":"initialized"}'
 MSG_ACCOUNT='{"jsonrpc":"2.0","id":2,"method":"account/read","params":{"refreshToken":false}}'
-MSG_LIMITS='{"jsonrpc":"2.0","id":3,"method":"account/rateLimits/read","params":{"excludeResetCreditDetails":true}}'
+# params null: older Codex versions (e.g. 0.136) reject any params object here
+# ("invalid type: map, expected unit").
+MSG_LIMITS='{"jsonrpc":"2.0","id":3,"method":"account/rateLimits/read","params":null}'
 
 send() {
     case "$1" in
