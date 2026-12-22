@@ -72,7 +72,7 @@ Several widgets share one answer per minute: the report is kept in `$XDG_RUNTIME
 - **"Codex is not signed in - showing session logs"**: run `codex` in a terminal and sign in with your ChatGPT account. API-key sign-ins have no usage limits to show.
 - **"Live usage unavailable - showing session logs"**: check what the widget sees with
   `sh ~/.local/share/plasma/plasmoids/com.github.izll.codexusage/contents/scripts/usage_report.sh force`.
-  `NOCLI` means `codex` was not found (the widget looks on `PATH`, in nvm's folders, `~/.local/bin`, `~/.npm-global/bin`, and finally asks a login shell); `ERROR timeout` means the app-server did not answer within 20 seconds; `ERROR noresponse` usually means a Codex version without `app-server` — update Codex.
+  `NOCLI` means `codex` was not found (the widget looks on `PATH`, in nvm's folders, `~/.local/bin`, `~/.npm-global/bin`, the ChatGPT desktop app, and finally asks a login shell); `ERROR timeout` means the app-server did not answer within 20 seconds; `ERROR noresponse` usually means a Codex version without `app-server` — update Codex.
 - **Logs**: `journalctl --user -f | grep -i codex` shows each refresh ("live usage" or why it fell back).
 - **"Hide when Codex is not running"**: only the Codex CLI and `codex exec` count as running. No `codex app-server` counts — not Codex's own background daemon, not an IDE or remote server, and not the one the widget starts for a moment.
 

@@ -166,7 +166,8 @@ find_codex() {
                 newest "$root"/versions/node/*/bin/codex
             done
             for c in "$HOME/.local/bin/codex" "$HOME/.npm-global/bin/codex" "$HOME/.volta/bin/codex" \
-                     "$HOME/.bun/bin/codex" /usr/local/bin/codex /usr/bin/codex; do
+                     "$HOME/.bun/bin/codex" /usr/local/bin/codex /usr/bin/codex \
+                     /usr/lib/chatgpt/resources/codex; do  # the last: ChatGPT desktop app
                 [ -x "$c" ] && printf '%s\n' "$c"
             done
             # A login profile may print other things too: keep the first executable
