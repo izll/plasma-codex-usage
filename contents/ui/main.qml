@@ -768,6 +768,9 @@ PlasmoidItem {
         root.lastFetchTime = now
         root.isLoading = true
         root.usageRunInFlight = true
+        // Count the next poll from this run. Otherwise a tick within 55 s of a
+        // manual refresh is skipped and the data waits past its interval
+        refreshTimer.restart()
         usageRunWatchdog.restart()
         usageRunner.connectSource(force ? root.usageForceCmd : root.usagePollCmd)
     }
